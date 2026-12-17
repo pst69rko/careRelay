@@ -43,12 +43,15 @@ public class ScheduleService {
     private final ClinicTime time;
     private final CareRelayProperties props;
     private final DecisionEventWriter audit;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
-    public ScheduleService(JdbcClient jdbc, ClinicTime time, CareRelayProperties props, DecisionEventWriter audit) {
+    public ScheduleService(JdbcClient jdbc, ClinicTime time, CareRelayProperties props, DecisionEventWriter audit,
+                           org.springframework.context.ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.time = time;
         this.props = props;
         this.audit = audit;
+        this.events = events;
     }
 
     record DoctorRow(UUID id, UUID clinicId, UUID defaultLocationId, int defaultDuration, int scheduleVersion,
@@ -214,14 +217,17 @@ public class ScheduleService {
                     UPDATE slot SET status = 'RETIRED', retired_at = ?, version = version + 1, updated_at = now()
                     WHERE id = ? AND status = 'AVAILABLE'""").params(now, e.id()).update();
         }
+        List<CapacityAdded.NewSlot> added = new ArrayList<>();
         for (SlotGenerator.Candidate c : plan.toInsert()) {
-            jdbc.sql("""
+            UUID id = jdbc.sql("""
                     INSERT INTO slot (clinic_id, doctor_id, location_id, start_at, end_at, status, rule_id)
-                    VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?)""")
+                    VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?) RETURNING id""")
                     .params(d.clinicId(), d.id(), c.locationId(), Timestamp.from(c.start()), Timestamp.from(c.end()),
                             c.ruleId())
-                    .update();
+                    .query(UUID.class).single();
+            added.add(new CapacityAdded.NewSlot(id, c.start()));
         }
+        if (!added.isEmpty()) events.publishEvent(new CapacityAdded(d.clinicId(), d.id(), added));
     }
 
     private void replaceRules(DoctorRow d, Proposed p, int newVersion) {

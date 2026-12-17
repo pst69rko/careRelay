@@ -54,7 +54,7 @@ export function DoctorSchedule() {
 
       {isAdmin && (
         <TextField select label="Doctor" value={doctorId} onChange={(e) => setChosen(e.target.value)} sx={{ mt: 3, minWidth: 260 }}>
-          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName} · {d.specialty}</MenuItem>)}
+          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName} · {d.specialty}</MenuItem>) ?? []}
         </TextField>
       )}
 

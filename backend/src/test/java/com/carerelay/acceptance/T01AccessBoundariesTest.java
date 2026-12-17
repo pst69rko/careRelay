@@ -82,8 +82,8 @@ class T01AccessBoundariesTest extends IntegrationTest {
         Auth s2 = login(a.id(), "P002");
         mvc.perform(get("/api/v1/appointments/{id}", p2Visit).with(s2))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("BOOKED"))
-                .andExpect(jsonPath("$.startAt").value("2027-06-14T09:00:00+05:30"));
+                .andExpect(jsonPath("$.visit.status").value("BOOKED"))
+                .andExpect(jsonPath("$.visit.startAt").value("2027-06-14T09:00:00+05:30"));
         mvc.perform(get("/api/v1/appointments").with(s2)).andExpect(jsonPath("$", hasSize(1)));
     }
 

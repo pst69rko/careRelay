@@ -1,6 +1,6 @@
 # Low-level design (LLD)
 
-This document goes one level below the [HLD](01-hld.md): the classes inside each module, how they collaborate in the main flows, and the state machines they enforce. Classes marked *planned* are the design for Weeks 2-4; names may shift slightly when they are built, and this file is updated in the same pull request.
+This document goes one level below the [HLD](01-hld.md): the classes inside each module, how they collaborate in the main flows, and the state machines they enforce. All modules are built. Each module section opens with an **As built** paragraph naming the real classes; the diagrams were drawn before the code, so where a name differs, the paragraph wins.
 
 ## 1. Design principles applied
 
@@ -122,7 +122,12 @@ classDiagram
 
 `SlotGenerator` is a pure function of (rules, exceptions, date window), which is why it has thirteen plain unit tests with no Spring context. Publishing compares the generated set with stored slots and only inserts or retires the difference, so running it twice changes nothing (idempotent).
 
-## 4. Booking (planned, Week 2)
+## 4. Booking (built)
+
+**As built.** `BookingController` → `IdempotencyGuard` (owns the transaction) → `BookingService` (`Propagation.MANDATORY`). Each write is a `BookingCommand` (Template Method: discover, lock, re-read clock, guard, apply). `BookingStore` holds every locking query (`lockDoctor`, `lockPatient`, `lockSlot`, `lockReservation`, `lockVisit`, `NOWAIT` peeks). One method, `consume(reservation)`, turns any HOLD, OFFER or PROPOSAL reservation into a visit, so self-service booking, staff booking, offer acceptance, proposal acceptance and walk-in assignment all share the same checks. A move is a hold with `priorVisitId`; confirm marks the old visit MOVED and creates the successor with `prior_id` in one transaction. Patient cancellation more than 20 minutes ahead puts the slot in RECOVERY; later than that it goes straight back to AVAILABLE and staff get a late-cancel alert. `VisitState` + `VisitTransitionService` handle check-in, start, complete, no-show and left-unseen. `ReservationExpirer` closes expired holds and offers every 5 s. Events published: `VisitBooked`, `VisitMoved`, `VisitCancelled`, `ReservationClosed`, `SlotsBlocked`.
+
+The diagram below is the original design; names differ slightly from the code (for example there is no separate `move()` method).
+
 
 ```mermaid
 classDiagram
@@ -182,7 +187,10 @@ classDiagram
 
 Every write follows the same template: authorise, claim the idempotency key, discover ids, lock in the fixed order, re-read the clock, check guards, write business rows plus audit plus outbox, commit. A Template Method base (`AbstractBookingCommandHandler`) holds that skeleton so each command only fills in its own guard and writes.
 
-## 5. Waitlist and recovery (planned, Week 3)
+## 5. Waitlist and recovery (built)
+
+**As built.** Pure engine in `waitlist.engine` (`RecoveryEngine`, `EligibilityRule.CHAIN`, `RecoveryPolicy`, sealed `Deadline` and `NextStep`), exposed to the simulation module as the Modulith named interface `engine`. `RecoveryListeners` reacts to booking events (open a RECOVERY vacancy and enqueue `RECOVERY_NEXT`; mark FILLED with its channel; open a REVIEW vacancy for a slot freed by a move, linked through `source_vacancy_id`). `RecoveryCoordinator.runNext` locks the vacancy, reads live patient state, asks the engine and applies the answer: create the exclusive OFFER reservation and offer, write `offer_skip` rows, release to public, or wait and close UNFILLED at start. `OfferService.reply` accepts through `BookingService.consume` and declines through `BookingService.close`. `CallTaskService` covers phone offers; `VacancyService` covers the REVIEW queue (A-01: 30-minute deadline, then automatic public release and an overdue task).
+
 
 ```mermaid
 classDiagram
@@ -257,7 +265,10 @@ classDiagram
 - `RecoveryCoordinator` performs the side effects of that decision (lock, write offer, enqueue outbox) inside one transaction.
 - The policy simulator (P1) replays history with a different `RankingStrategy` or `DeadlineStrategy` and compares fill rates.
 
-## 6. Disruption and delivery (planned, Weeks 3-4)
+## 6. Disruption and delivery (built)
+
+**As built.** `AbsenceService.preview/create/lift` (create is idempotent for the same doctor and interval and refuses while a visit is checked in; lift refuses while cases are open). `BookingService.applyAbsence` blocks the slots, revokes holds and offers and marks visits DISRUPTED; `CaseService` opens one case per visit, implements the `DisruptionCaseGuard` port, and resolves a case when its visit is moved or cancelled with a follow-up. `ProposalService` (P1) suggests the nearest free time with the same doctor and sends proposals in bulk, each in its own transaction. Delivery: `OutboxDispatcher` (claim with lease, handler, retries, FAILED + staff alert, pause for drills), `NotificationHandler` over `DeliveryChannel` adapters (`InboxChannel`, `SandboxEmailChannel`), `InboxController`, `OpsController`, `Housekeeping`.
+
 
 ```mermaid
 classDiagram
@@ -343,7 +354,7 @@ sequenceDiagram
     S->>D: auth_session.revoked_at = now, evict cache
 ```
 
-### 7.2 Confirm a booking (planned, Week 2)
+### 7.2 Confirm a booking (built)
 
 ```mermaid
 sequenceDiagram
@@ -362,7 +373,7 @@ sequenceDiagram
     W->>D: INSERT inbox_item "Visit confirmed", job DONE
 ```
 
-### 7.3 Cancellation recovery (planned, Week 3)
+### 7.3 Cancellation recovery (built, replayed by T06)
 
 ```mermaid
 sequenceDiagram
@@ -390,7 +401,7 @@ sequenceDiagram
     end
 ```
 
-### 7.4 Doctor absence (planned, Week 3)
+### 7.4 Doctor absence (built, tested by T07)
 
 ```mermaid
 sequenceDiagram

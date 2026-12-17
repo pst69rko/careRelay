@@ -64,6 +64,9 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .csrf(csrf -> csrf.spa().requireCsrfProtectionMatcher(cookieEndpoints))
             .authorizeHttpRequests(a -> a
+                // SSE completes on an ASYNC dispatch; the original request was already authorised.
+                .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC, jakarta.servlet.DispatcherType.ERROR)
+                    .permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/patients", "/api/v1/session", "/api/v1/session/refresh")
                     .permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/session/csrf", "/.well-known/jwks.json").permitAll()

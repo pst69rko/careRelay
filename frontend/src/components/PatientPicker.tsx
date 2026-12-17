@@ -1,0 +1,22 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Autocomplete, TextField } from '@mui/material';
+import { api } from '../api/client';
+import type { PatientSummary } from '../api/types';
+
+/** Reception picks a patient by alias (staff-assisted booking records both identities, T01). */
+export function PatientPicker({ value, onChange }: {
+  value: PatientSummary | null; onChange: (p: PatientSummary | null) => void;
+}) {
+  const [q, setQ] = useState('');
+  const found = useQuery({
+    queryKey: ['patients', q],
+    queryFn: () => api<PatientSummary[]>('/admin/patients' + (q ? `?q=${encodeURIComponent(q)}` : '')),
+  });
+  return (
+    <Autocomplete sx={{ minWidth: 260 }} options={found.data ?? []} value={value}
+      getOptionLabel={(p) => p.alias} isOptionEqualToValue={(a, b) => a.id === b.id}
+      onChange={(_, p) => onChange(p)} onInputChange={(_, text) => setQ(text)} loading={found.isLoading}
+      renderInput={(params) => <TextField {...params} label="Patient alias" size="small" />} />
+  );
+}

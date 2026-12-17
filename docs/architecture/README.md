@@ -11,7 +11,7 @@ This folder is the engineering design of CareRelay 2.0. Diagrams are Mermaid, so
 | [05-engineering-concepts.md](05-engineering-concepts.md) | Spring and engineering concepts used, with where to find them in the code |
 | [adr/](adr/) | Architecture Decision Records: the big choices, their alternatives and their trade-offs |
 
-**Status legend.** Every diagram marks what is **built** (merged and tested) and what is **planned** (designed here, built in a later week). Week 1 built identity, directory and availability; this change moved sign-in to JWT and added module verification. Week 2 builds booking, Week 3 waitlist and recovery, Week 4 delivery and reporting.
+**Status.** Everything in P0 (BR01-BR09) and P1 (BR10: walk-ins, live updates, policy simulation, sandbox email, replacement proposals) is built and tested (T01-T09). Each module section in the LLD starts with an **As built** paragraph naming the real classes; where an early diagram uses a slightly different name, the paragraph is authoritative.
 
 The product rules themselves (features F01-F49, tests T01-T09, state tables) live in the build spec, `CareRelay-2.0-Complete-Build-Spec.pdf`. These documents explain *how* the software meets them.
 

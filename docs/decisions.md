@@ -60,3 +60,28 @@ The first five are the open questions that most affect behaviour and tests.
 - W1-5: Idempotency-Key handling starts in Week 2 with holds; Week 1 writes (register, schedule publish) are protected by unique keys and If-Match instead.
 - W1-6: Spring Boot 4.1.3, Java 21, PostgreSQL 17, Node 22, React 19, MUI 9, Vite 8. See README for the full list.
 - W1-6: Sign-in is JWT based (ADR 0003). `POST /session` returns `{accessToken, tokenType, expiresIn, expiresAt, me}` and sets the `CR_REFRESH` cookie; `POST /session/refresh` rotates it; `DELETE /session` revokes the session. API calls send `Authorization: Bearer`. CSRF applies only to the two cookie endpoints. Public keys at `GET /.well-known/jwks.json`. Set `JWT_PRIVATE_KEY` (PKCS#8 PEM) in production.
+
+## Implementation notes (Weeks 2-4 and P1, one pull request)
+
+The five open guesses are built with their proposed defaults and are plain settings in `backend/src/main/resources/application.yml` (bound by `CareRelayProperties`), so changing one is a one-line config change:
+
+| Guess | Setting | Default built |
+|---|---|---|
+| A-01 review deadline | `carerelay.review-deadline` | `30m`, then automatic public release plus a REVIEW_OVERDUE task |
+| A-02 near-term capacity to waitlist | `carerelay.features.near-term-capacity-to-waitlist`, `carerelay.near-term-capacity-days` | off (P1), `7` |
+| A-03 one shared NEW + EARLIER queue | `carerelay.shared-waitlist-queue` | `true` (false = NEW before EARLIER) |
+| A-04 daily offer limit | `carerelay.offers-per-patient-per-day`, `carerelay.expired-offers-count-toward-limit` | `2`, `true` (REVOKED and DELIVERY_FAILED never count) |
+| A-05 exactly 3 minutes is enough | `carerelay.min-reply-time` | `3m` (skip only when strictly less) |
+
+- W2-1: `Idempotency-Key` is required on `POST /holds`, `POST /holds/{id}/confirm`, `POST /appointments/{id}/cancel`, `POST /offers/{id}/reply`, `POST /absences`, `POST /proposals/{id}/reply` and `POST /admin/walkins/{id}/assign`; optional elsewhere. A replay carries `Idempotent-Replay: true`. See ADR 0007.
+- W2-2: A clinic-side cancellation is never a patient cancellation: `POST /appointments/{id}/cancel` with a provider reason returns 409 `USE_ABSENCE_ENDPOINT`. Provider cancellation goes through Block time (an absence of any length) and a case (A-07).
+- W2-3: Cancelling 20 minutes or less before the start does not start recovery: the slot goes back to search and staff get a late-cancel alert (the vacancy is recorded as CLOSED_LATE for the report).
+- W2-4: `GET /appointments/{id}` returns `{visit, timeline, serverNow}`; the timeline comes from `decision_event`.
+- W2-5: Holds are limited to 10 per patient per 10 minutes (`carerelay.rate-limits.holds-per10m`).
+- W3-1: Vacancy status for "released to search" is `PUBLIC` (spec wording "released").
+- W3-2: Offer decline first closes the reservation (slot lock), then marks the offer: the same lock order as every other booking write.
+- W3-3: Replacement proposals (P1) reserve a time for 24 hours (`carerelay.proposal-ttl`); each proposal in a batch is its own transaction, so one taken time does not stop the rest.
+- W4-1: Background workers can be switched off with `carerelay.workers-enabled=false` (tests drive them by hand) or paused from the Ops page (restart drill).
+- W4-2: Sandbox email (F47) is off by default (`carerelay.features.email`); when on, it only ever sends to `<login>@sandbox.carerelay.test` addresses.
+- W4-3: Demo profile: `GET/POST /demo/clock` (advance, set, reset) and `POST /demo/reset` exist only when `carerelay.demo.enabled=true`; reset is refused for a non-demo clinic.
+- W4-4: Policy simulation keeps every run with its parameters and seeds in the `experiment` table (V4 migration), so a result can be reproduced.

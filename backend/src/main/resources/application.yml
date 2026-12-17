@@ -55,6 +55,21 @@ carerelay:
   demo:
     enabled: false
     password: ${CARERELAY_DEMO_PASSWORD:}
+  # Week 2-4 numbers (spec 23). The five open guesses A-01..A-05 are the flags marked "A-0x"; change them here.
+  hold-ttl: 5m
+  offer-window: 10m
+  min-reply-time: 3m                       # A-05: exactly 3 minutes left still gets an offer
+  offers-per-patient-per-day: 2
+  expired-offers-count-toward-limit: true  # A-04: daily limit counts every offer made that IST day
+  shared-waitlist-queue: true              # A-03: NEW and EARLIER entries share one queue by join time
+  review-deadline: 30m                     # A-01: REVIEW slots get an owner deadline, then an alert
+  near-term-capacity-days: 7
+  features:
+    near-term-capacity-to-waitlist: false  # A-02: P1, off by default
+    sse: true
+    walkins: true
+    proposals: true
+    email: false
 
 logging:
   pattern:
@@ -77,3 +92,4 @@ spring:
 carerelay:
   demo:
     enabled: true
+    clock-controls: true
