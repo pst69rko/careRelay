@@ -26,8 +26,9 @@ public class AppointmentController {
         return service.list(CurrentActor.require(), patientId, !"history".equals(scope));
     }
 
+    /** Visit detail with its safe timeline (F41). Owner, the visit's doctor, or admin; anyone else gets 404. */
     @GetMapping("/{id}")
-    public AppointmentQueryService.VisitView get(@PathVariable UUID id) {
-        return service.get(CurrentActor.require(), id);
+    public AppointmentQueryService.VisitDetail get(@PathVariable UUID id) {
+        return service.detail(CurrentActor.require(), id);
     }
 }
