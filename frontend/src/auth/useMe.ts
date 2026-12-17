@@ -19,5 +19,5 @@ export function useMe() {
 }
 
 export function homeFor(role: Role): string {
-  return role === 'DOCTOR' ? '/doctor/schedule' : '/find';
+  return role === 'DOCTOR' ? '/doctor/today' : role === 'ADMIN' ? '/admin/board' : '/visits';
 }

@@ -68,6 +68,16 @@ export function setAccessToken(token: string | null): void {
   accessToken = token;
 }
 
+/** For the live-updates stream, which uses fetch directly (EventSource cannot send an Authorization header). */
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+/** A fresh Idempotency-Key for one user intent (spec 15.3). Reuse it when retrying the same intent. */
+export function newIdempotencyKey(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `k-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 /** Swaps the refresh cookie for a new access token. Concurrent callers share one request. */
 export function refreshAccessToken(): Promise<boolean> {
   refreshing ??= (async () => {

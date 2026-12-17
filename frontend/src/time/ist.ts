@@ -54,3 +54,18 @@ export function groupByIstDate<T extends { startAt: string }>(items: T[]): [stri
 }
 
 export const WEEKDAYS = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+/** "Mon 14 Jun, 09:30 IST" */
+export function whenIst(iso: string): string {
+  return formatInTimeZone(new Date(iso), CLINIC_ZONE, 'EEE d MMM, HH:mm') + ' IST';
+}
+
+/** "Mon 14 Jun 09:30-10:00 IST" */
+export function slotLabel(startIso: string, endIso: string): string {
+  return formatInTimeZone(new Date(startIso), CLINIC_ZONE, 'EEE d MMM ') + rangeIst(startIso, endIso);
+}
+
+/** Today's clinic-local date by server time. */
+export function todayIst(): string {
+  return istDate(serverNow());
+}

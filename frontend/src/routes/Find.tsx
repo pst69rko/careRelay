@@ -1,12 +1,15 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useState } from 'react';
+import { useAction } from '../api/useAction';
+import { useMe } from '../auth/useMe';
+import { PatientPicker } from '../components/PatientPicker';
 import {
   Alert, Box, Button, ButtonBase, CircularProgress, MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import { api, ApiError } from '../api/client';
-import type { Doctor, SlotPage, Specialty } from '../api/types';
-import { dayLabel, groupByIstDate, nextIstDates, rangeIst, shortDay, timeIst } from '../time/ist';
+import type { Doctor, Hold, PatientSummary, SlotPage, Specialty } from '../api/types';
+import { dayLabel, groupByIstDate, nextIstDates, shortDay, timeIst } from '../time/ist';
 import { tokens } from '../theme';
 
 /**
@@ -18,7 +21,22 @@ export function Find() {
   const specialtyId = params.get('specialtyId') ?? '';
   const doctorId = params.get('doctorId') ?? '';
   const date = params.get('date') ?? '';
-  const [picked, setPicked] = useState<string | null>(null);
+  const moveFrom = params.get('moveFrom') ?? '';
+  const caseId = params.get('caseId') ?? '';
+  const { data: me } = useMe();
+  const isAdmin = me?.role === 'ADMIN';
+  const navigate = useNavigate();
+  const [patient, setPatient] = useState<PatientSummary | null>(null);
+  const forPatientId = params.get('patientId') ?? patient?.id ?? '';
+  const hold = useAction<Hold>({ onSuccess: (h) => navigate(`/find/hold/${h.holdId}`) });
+  const pick = (slotId: string) => {
+    if (isAdmin && !forPatientId) return;
+    hold.mutate({
+      path: '/holds',
+      json: { slotId, priorVisitId: moveFrom || undefined, caseId: caseId || undefined,
+        patientId: isAdmin ? forPatientId : undefined },
+    });
+  };
 
   const setFilter = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -26,7 +44,6 @@ export function Find() {
     else next.delete(key);
     if (key === 'specialtyId') next.delete('doctorId');
     setParams(next, { replace: true });
-    setPicked(null);
   };
 
   const specialties = useQuery({ queryKey: ['specialties'], queryFn: () => api<Specialty[]>('/specialties') });
@@ -56,10 +73,18 @@ export function Find() {
 
   return (
     <>
-      <Typography variant="h1">Find a time</Typography>
+      <Typography variant="h1">{moveFrom ? 'Choose a new time' : 'Find a time'}</Typography>
       <Typography color="text.secondary" sx={{ mt: 1, maxWidth: '62ch' }}>
         Times shown are free right now and start at least 20 minutes from now. All times are clinic time (IST).
+        {moveFrom && ' Your current visit stays booked until you confirm the new time.'}
       </Typography>
+      {isAdmin && !params.get('patientId') && (
+        <Paper sx={{ mt: 2, p: 2, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Typography sx={{ fontWeight: 700 }}>Booking for</Typography>
+          <PatientPicker value={patient} onChange={setPatient} />
+          {!patient && <Typography variant="body2" color="text.secondary">Choose the patient first, then a time.</Typography>}
+        </Paper>
+      )}
 
       <Paper component="form" role="search" aria-label="Filter times" onSubmit={(e) => e.preventDefault()}
         sx={{ mt: 3, p: 2.5, display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'flex-end' }}>
@@ -89,16 +114,17 @@ export function Find() {
             {slots.error instanceof ApiError ? slots.error.message : 'Could not load times.'}
           </Alert>
         )}
-        {picked && (
-          <Alert severity="info" onClose={() => setPicked(null)} sx={{ mb: 2 }}>
-            You picked {picked}. Holding and booking a time is the next step of the build (Week 2), so nothing
-            has been reserved.
+        {hold.isError && (
+          <Alert severity="warning" sx={{ mb: 2 }} onClose={() => hold.reset()}>
+            {hold.error instanceof ApiError ? hold.error.message : 'Could not hold that time.'}
+            {hold.error instanceof ApiError && hold.error.code === 'SLOT_TAKEN' && ' Please pick another time.'}
           </Alert>
         )}
       </Box>
 
       {slots.isSuccess && items.length === 0 && (
-        <EmptyState doctorName={doctorName} date={date} onAnyDay={() => setFilter('date', '')} />
+        <EmptyState doctorName={doctorName} date={date} onAnyDay={() => setFilter('date', '')}
+          onJoin={() => navigate(`/waitlist/new?doctorId=${doctorId}${moveFrom ? `&originalVisitId=${moveFrom}` : ''}`)} />
       )}
 
       {groups.map(([day, list]) => (
@@ -109,8 +135,9 @@ export function Find() {
           </Stack>
           <Box sx={{ mt: 1.5, display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))' }}>
             {list.map((s) => (
-              <ButtonBase key={s.id} focusRipple onClick={() => setPicked(`${dayLabel(s.startAt)}, ${rangeIst(s.startAt, s.endAt)} with ${s.doctorName}`)}
-                aria-label={`${timeIst(s.startAt)} IST with ${s.doctorName}, ${s.durationMinutes} minutes, ${s.location}`}
+              <ButtonBase key={s.id} focusRipple onClick={() => pick(s.id)}
+                disabled={hold.isPending || (isAdmin && !forPatientId)}
+                aria-label={`Hold ${timeIst(s.startAt)} IST with ${s.doctorName}, ${s.durationMinutes} minutes, ${s.location}`}
                 sx={{ justifyContent: 'flex-start', textAlign: 'left', gap: 2, p: 2, bgcolor: tokens.paper,
                   border: `1px solid ${tokens.line}`, borderRadius: '14px',
                   '&:hover': { borderColor: tokens.brand }, '&.Mui-focusVisible': { outline: `3px solid ${tokens.hot}` } }}>
@@ -147,7 +174,9 @@ function DayPill({ label, active, onClick }: { label: string; active: boolean; o
   );
 }
 
-function EmptyState({ doctorName, date, onAnyDay }: { doctorName?: string; date: string; onAnyDay: () => void }) {
+function EmptyState({ doctorName, date, onAnyDay, onJoin }: {
+  doctorName?: string; date: string; onAnyDay: () => void; onJoin: () => void;
+}) {
   const when = date ? ` on ${dayLabel(date)}` : '';
   return (
     <Paper component="section" sx={{ mt: 3.5, p: 4, display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'center' }}>
@@ -165,12 +194,11 @@ function EmptyState({ doctorName, date, onAnyDay }: { doctorName?: string; date:
             : 'To join a waiting list, first choose a doctor.'}
         </Typography>
         <Stack direction="row" sx={{ mt: 2, gap: 1.5, flexWrap: 'wrap' }}>
-          <Button variant="contained" disabled title="The waiting list opens in Week 3">
+          <Button variant="contained" disabled={!doctorName} onClick={onJoin}>
             {doctorName ? `Join the waiting list for ${doctorName}` : 'Join the waiting list'}
           </Button>
           {date && <Button variant="outlined" onClick={onAnyDay}>Try any day</Button>}
         </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>The waiting list arrives in a later release.</Typography>
       </Box>
     </Paper>
   );

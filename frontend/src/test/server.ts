@@ -16,4 +16,6 @@ export const server = setupServer(
   http.get('/api/v1/session/csrf', () => HttpResponse.json({ cookieName: 'XSRF-TOKEN', headerName: 'X-XSRF-TOKEN' })),
   http.get('/api/v1/specialties', () => HttpResponse.json(SPECIALTIES)),
   http.get('/api/v1/doctors', () => HttpResponse.json(DOCTORS)),
+  http.get('/api/v1/inbox', () => HttpResponse.json({ items: [], unreadCount: 0, serverNow: ME.serverNow })),
+  http.get('/api/v1/events', () => new HttpResponse(null, { status: 204 })),
 );

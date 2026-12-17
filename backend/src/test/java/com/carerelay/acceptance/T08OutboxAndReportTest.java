@@ -30,6 +30,7 @@ class T08OutboxAndReportTest extends FlowTest {
 
     @Test
     void restartAfterClaimDeliversTheConfirmationExactlyOnce() throws Exception {
+        dispatcher.runUntilIdle(100);
         Fixtures.Account p = fx.patient(c, "P001");
         book(login(c.id(), "P001"), slot(ist(2027, 6, 14, 9, 0)), null);
 
@@ -48,6 +49,7 @@ class T08OutboxAndReportTest extends FlowTest {
 
     @Test
     void anOfferThatExpiredWhileTheWorkerWasDownIsNeverDelivered() throws Exception {
+        dispatcher.runUntilIdle(100); // drain other tests' backlog so the claim below sees this test's jobs
         Fixtures.Account x = fx.patient(c, "PX");
         Fixtures.Account w = fx.patient(c, "PW");
         UUID s = slot(ist(2027, 6, 14, 9, 0));
