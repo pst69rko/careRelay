@@ -68,6 +68,10 @@ public class VisitTransitionService {
             throw ApiException.invalid("reasonCode", "give a reason for the cancellation");
         }
         store.setVisitStatus(v.id(), to.name(), reasonCode, now);
+        if (to == VisitState.CANCELLED_PROVIDER) {
+            // the clinic removed this capacity; the slot is not "booked" any more (integrity check c)
+            store.moveSlot(v.slotId(), java.util.Set.of("BOOKED"), "BLOCKED");
+        }
         audit.write(new DecisionEventWriter.Event(actor.clinicId(), actor.userId(), v.patientId(), "APPOINTMENT",
                 v.id(), "VISIT_" + to.name(), from.name(), to.name(), reasonCode, Map.of()));
         return new Result(v.id(), to.name(), v.version() + 1);

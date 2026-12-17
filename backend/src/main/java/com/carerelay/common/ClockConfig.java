@@ -11,6 +11,6 @@ public class ClockConfig {
     @Bean
     @ConditionalOnMissingBean
     public Clock clock() {
-        return Clock.systemUTC();
+        return new com.carerelay.common.time.OffsetClock(Clock.systemUTC());
     }
 }
