@@ -1,0 +1,77 @@
+spring:
+  application:
+    name: carerelay
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/carerelay}
+    username: ${DATABASE_USER:carerelay}
+    password: ${DATABASE_PASSWORD:carerelay}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    locations: classpath:db/migration
+  session:
+    jdbc:
+      initialize-schema: never   # tables come from Flyway V2
+    timeout: 8h
+  jackson:
+    time-zone: Asia/Kolkata
+
+server:
+  port: ${PORT:8080}
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: lax
+        secure: ${COOKIE_SECURE:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:false}
+
+carerelay:
+  clinic-zone: Asia/Kolkata
+  default-clinic-name: CareRelay Demo Clinic
+  horizon-days: 28
+  default-duration-minutes: 30
+  booking-cutoff: 20m
+  search-page-size: 50
+  generator-cron: "0 15 0 * * *"
+  rate-limits:
+    login-failures: 5
+    login-lock: 5m
+  demo:
+    enabled: false
+    password: ${CARERELAY_DEMO_PASSWORD:}
+
+logging:
+  pattern:
+    level: "%5p [%X{traceId:-}]"
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+---
+spring:
+  config:
+    activate:
+      on-profile: demo
+carerelay:
+  demo:
+    enabled: true

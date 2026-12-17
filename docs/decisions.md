@@ -1,0 +1,61 @@
+# Decisions and assumptions
+
+Copied from section 22 of the CareRelay 2.0 Complete Build Spec (v1.0, 2026-12-17) as the build plan asks. Keep it current: when the product owner confirms or changes an item, edit it here in the same pull request as the code.
+
+## Decided by the product owner
+
+| ID | Decision |
+|---|---|
+| DEC-1 (D4) | Every waitlist entry, NEW or EARLIER, must name a specific doctor. Visit length comes from the slot: EARLIER copies doctor and duration from the original visit; NEW matches any duration from that doctor. durationMinutes is not in the POST /waitlist body. A patient whose specialty search is empty is asked to pick a doctor before joining. |
+
+## Assumptions (first-version guesses; build as written, confirm later)
+
+The first five are the open questions that most affect behaviour and tests.
+
+| ID | Assumption used | Question to confirm / alternative |
+|---|---|---|
+| A-01 | A REVIEW vacancy (slot freed by a move) is due 30 minutes after creation, or at the booking cutoff if sooner; if still unreviewed the worker releases it to PUBLIC and logs an overdue task. Staff release goes to the waitlist (RECOVERY) by default, or "publish now". | Is a 30-minute deadline with automatic public release acceptable? (decision log D5, open) |
+| A-02 | Near-term new capacity (added hours or lifted blocks within 7 days, not nightly day-28 generation) goes to the waiting list first as a NEW_CAPACITY vacancy. Placed in P1 (F48), behind a feature flag; P0 publishes new capacity straight to search. | Keep in P0 or defer to P1? 7-day window right? (D6, open) |
+| A-03 | NEW and EARLIER entries for the same doctor form one shared queue ordered by joined_at then id. | Should EARLIER (already booked) patients rank separately from NEW? (Q1, open) |
+| A-04 | Daily limit: at most 2 offers per patient per IST calendar date, across all entries, counting PENDING, ACCEPTED, DECLINED and EXPIRED offers (inbox and call). REVOKED and DELIVERY_FAILED do not count (the patient had no real chance to reply). | Do expired offers count toward the limit? (Q2/D8, open) |
+| A-05 | Exactly 3 minutes left still gets an offer; skip only when strictly under 3 minutes. | Is exactly 3 minutes enough? (Q3, open) |
+| A-06 | A vacancy table with its own states (Section 7.5) records each reusable opening and attribution. | Proposed in D1; adopt. |
+| A-07 | A single provider cancellation is a one-slot absence (BOOKED → DISRUPTED → MOVED / CANCELLED_PROVIDER). The cancel endpoint accepts patient reason codes only. | Proposed in D2; adopt. |
+| A-08 | CHECKED_IN exits: LEFT_UNSEEN (new terminal state), CANCELLED_PROVIDER (staff), and undo to BOOKED before end. Never closed automatically. | Proposed in D3; state names are guesses. |
+| A-09 | Each demo workspace is its own clinic row; clinic_id is the tenant key carried everywhere. | Separate workspace table needed? |
+| A-10 | Location table; doctor default location required; optional per-rule override; location copied onto each slot. Rooms out of scope. | Proposed in D7; adopt. |
+| A-11 | Reason codes: patient cancel PATIENT_UNWELL, PATIENT_CONFLICT, PATIENT_OTHER; absence DOCTOR_LEAVE, DOCTOR_SICK, PROVIDER_CANCEL, CLINIC_CLOSURE; call outcomes REACHED_ACCEPTED, REACHED_DECLINED, NO_ANSWER, LEFT_MESSAGE, WRONG_NUMBER. | Final code lists. |
+| A-12 | A visit is "overdue" on the board when still CHECKED_IN or IN_PROGRESS 60 minutes after scheduled end, or at clinic close. | Threshold. |
+| A-13 | Wait entry statuses ACTIVE, FULFILLED, WITHDRAWN, EXPIRED. | Names (Q9). |
+| A-14 | Local windows are weekday-based (weekday + local from/to); empty list means any time. | Date-specific windows needed? (Q4) |
+| A-15 | Booking reference format CR-XXXX-XX (random, unambiguous characters, unique per clinic). | Format. |
+| A-16 | At most one ACTIVE EARLIER entry per visit; a patient may have several entries otherwise. | Q5. |
+| A-17 | Nightly generation runs at 00:15 IST. | Time. |
+| A-18 | Late cancellation (20 min or less): vacancy CLOSED_LATE, slot returns to AVAILABLE but is unsearchable and unbookable due to the cutoff; staff alert task. | Should staff be able to fill it by phone? |
+| A-19 | While a patient has a PENDING offer, creating a normal hold fails (one live reservation rule) with a link to the offer. | Should a new hold auto-decline the offer instead? |
+| A-20 | A NEW entry becomes FULFILLED when its offer is accepted or when the patient gets any BOOKED visit with that doctor inside the entry's date range. | Keep entry active after self-booking? |
+| A-21 | The next offer window starts at the actual creation instant (worker delay shifts it). | Q6. |
+| A-22 | If one patient has several eligible entries for a vacancy, only the earliest-joined one is considered. | Q5. |
+| A-23 | After release to PUBLIC, later waitlist joiners do not pull the vacancy back into RECOVERY. | Q7. |
+| A-24 | After the cutoff with no taker, the slot stays hidden and the vacancy closes UNFILLED at start. | Q8. |
+| A-25 | P1 absence proposals expire after 24 hours, capped at start - 20 min. | Proposal window. |
+| A-26 | Extra libraries: React Hook Form + Zod, date-fns-tz, MSW, AssertJ, ArchUnit. | Optional; replace freely. |
+| A-27 | Spring Session JDBC for server-side sessions so restarts keep users signed in. | In-memory acceptable for the demo? |
+
+## Gaps in the original spec that the build spec closes
+
+- Vacancy entity and states were missing from the data model (closed by A-06, Section 7.5, DDL).
+- Provider cancellation from BOOKED was not in the visit state machine (A-07).
+- No exit from CHECKED_IN (A-08).
+- Waitlist matching by doctor only (now DECIDED: doctor always required).
+- REVIEW slots had no owner or deadline (A-01; owner = admin queue on /admin/vacancies).
+- Schedule is tight for the scope: Section 21 keeps the cut order (polish and P1 first, never correctness).
+
+## Implementation notes (Week 1)
+
+- W1-1: Sign-in takes an optional `clinicId` (workspace). Without it, the clinic named by `carerelay.default-clinic-name` is used. Logins are unique per clinic (A-09).
+- W1-2: `GET /doctors/{id}/slots?date=` (doctor own / admin) lists every non-retired slot of one doctor on one IST date. Not in the spec's API table; added so the generated schedule is visible in the browser (Week 1 exit criterion). The admin board in a later week can reuse it.
+- W1-3: The schedule `PUT` replaces the doctor's whole rule set and the manual (HOLIDAY, MANUAL_BLOCK) exceptions. LEAVE exceptions belong to the absence workflow and are kept as stored.
+- W1-4: A role that may never use an endpoint gets 403; a record outside the caller's ownership or clinic gets 404 (never reveal it exists).
+- W1-5: Idempotency-Key handling starts in Week 2 with holds; Week 1 writes (register, schedule publish) are protected by unique keys and If-Match instead.
+- W1-6: Spring Boot 4.1.3, Java 21, PostgreSQL 17, Node 22, React 19, MUI 9, Vite 8. See README for the full list.
