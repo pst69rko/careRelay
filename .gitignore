@@ -1,0 +1,12 @@
+# build output
+backend/target/
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+# local settings and secrets
+.env
+*.local
+.idea/
+.vscode/
+*.iml
+.DS_Store

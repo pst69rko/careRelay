@@ -1,0 +1,24 @@
+# Render blueprint (not deployed yet). Check region, plan and fees before applying it.
+services:
+  - type: web
+    name: carerelay
+    runtime: docker
+    dockerfilePath: ./infra/Dockerfile
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: demo
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: CARERELAY_DEMO_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        sync: false   # jdbc:postgresql://<host>:5432/<db> built from the database below
+      - key: DATABASE_USER
+        fromDatabase: { name: carerelay-db, property: user }
+      - key: DATABASE_PASSWORD
+        fromDatabase: { name: carerelay-db, property: password }
+databases:
+  - name: carerelay-db
+    databaseName: carerelay
