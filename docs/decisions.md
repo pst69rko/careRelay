@@ -82,6 +82,6 @@ The five open guesses are built with their proposed defaults and are plain setti
 - W3-2: Offer decline first closes the reservation (slot lock), then marks the offer: the same lock order as every other booking write.
 - W3-3: Replacement proposals (P1) reserve a time for 24 hours (`carerelay.proposal-ttl`); each proposal in a batch is its own transaction, so one taken time does not stop the rest.
 - W4-1: Background workers can be switched off with `carerelay.workers-enabled=false` (tests drive them by hand) or paused from the Ops page (restart drill).
-- W4-2: Sandbox email (F47) is off by default (`carerelay.features.email`); when on, it only ever sends to `<alias>@patients.carerelay.test` addresses.
+- W4-2: Sandbox email (F47) is off by default (`carerelay.features.email`); when on, it only ever sends to `<login>@sandbox.carerelay.test` addresses.
 - W4-3: Demo profile: `GET/POST /demo/clock` (advance, set, reset) and `POST /demo/reset` exist only when `carerelay.demo.enabled=true`; reset is refused for a non-demo clinic.
 - W4-4: Policy simulation keeps every run with its parameters and seeds in the `experiment` table (V4 migration), so a result can be reproduced.
