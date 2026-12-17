@@ -52,11 +52,11 @@ export function ClinicSetup() {
           <TextField size="small" type="password" label="Password (8+)" value={doc.password} onChange={(e) => setDoc({ ...doc, password: e.target.value })} required />
           <TextField select size="small" label="Specialty" value={doc.specialtyId} sx={{ minWidth: 160 }}
             onChange={(e) => setDoc({ ...doc, specialtyId: e.target.value })}>
-            {specialties.data?.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
+            {specialties.data?.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>) ?? []}
           </TextField>
           <TextField select size="small" label="Location" value={doc.defaultLocationId} sx={{ minWidth: 160 }}
             onChange={(e) => setDoc({ ...doc, defaultLocationId: e.target.value })}>
-            {locations.data?.map((l) => <MenuItem key={l.id} value={l.id}>{l.name}</MenuItem>)}
+            {locations.data?.map((l) => <MenuItem key={l.id} value={l.id}>{l.name}</MenuItem>) ?? []}
           </TextField>
           <Button type="submit" variant="contained">Add doctor</Button>
         </Stack>

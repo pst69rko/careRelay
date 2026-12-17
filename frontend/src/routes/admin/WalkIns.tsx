@@ -27,7 +27,7 @@ export function WalkIns() {
         <TextField size="small" label="Patient alias" required value={alias} onChange={(e) => setAlias(e.target.value)} />
         <TextField select size="small" label="Preferred doctor" value={doctorId} onChange={(e) => setDoctorId(e.target.value)} sx={{ minWidth: 200 }}>
           <MenuItem value="">Any</MenuItem>
-          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName}</MenuItem>)}
+          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName}</MenuItem>) ?? []}
         </TextField>
         <Button type="submit" variant="contained" disabled={add.isPending}>Add to queue</Button>
         {add.isError && <Alert severity="error">{errorText(add.error)}</Alert>}

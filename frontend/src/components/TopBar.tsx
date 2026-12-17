@@ -52,10 +52,10 @@ export function Layout() {
           <Typography component="span" sx={{ fontWeight: 800, fontSize: 20, color: tokens.brand, mr: 2 }}>
             CareRelay
           </Typography>
-          <Box component="nav" aria-label="Main" sx={{ display: 'flex', gap: 1, flex: 1 }}>
+          <Box component="nav" aria-label="Main" sx={{ display: 'flex', gap: 0.25, flex: 1, flexWrap: 'wrap' }}>
             {links.map((l) => (
-              <Button key={l.to} component={NavLink} to={l.to} color="inherit"
-                sx={{ '&.active': { bgcolor: tokens.brand2, color: tokens.brand } }}>
+              <Button key={l.to} component={NavLink} to={l.to} color="inherit" size="small"
+                sx={{ whiteSpace: 'nowrap', px: 1.25, minWidth: 0, '&.active': { bgcolor: tokens.brand2, color: tokens.brand } }}>
                 {l.label}
               </Button>
             ))}

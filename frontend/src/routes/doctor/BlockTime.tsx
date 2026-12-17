@@ -49,7 +49,7 @@ export function BlockTime() {
       <Paper sx={{ p: 3, display: 'grid', gap: 2, maxWidth: 860 }}>
         {isAdmin && (
           <TextField select label="Doctor" value={doctorId} onChange={(e) => setChosen(e.target.value)} sx={{ maxWidth: 320 }}>
-            {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName}</MenuItem>)}
+            {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName}</MenuItem>) ?? []}
           </TextField>
         )}
         <Stack direction="row" sx={{ gap: 2, flexWrap: 'wrap' }}>

@@ -1,66 +1,74 @@
 # Design patterns
 
-Each pattern below is used because a CareRelay feature needs it, not for its own sake. "Built" means it is in the code today.
+Each pattern below is used because a CareRelay feature needs it, not for its own sake. Every row is in the code today; the class names are real and clickable in an IDE.
 
-| Pattern | Kind | Feature that needs it | Class(es) | Status |
-|---|---|---|---|---|
-| [Facade](#facade) | Structural | One call for the whole sign-in flow | `SignInService` | Built |
-| [Adapter](#adapter) | Structural | Turn a verified JWT into our `Actor`; plug storage into a security port | `ActorJwtConverter`, `AuthSessions` | Built |
-| [Ports and adapters](#ports-and-adapters-hexagonal) | Architectural | Keep `common` free of business modules | `SessionRevocationCheck` | Built |
-| [Builder](#builder) | Creational | Assemble JWT claims and slots step by step | `JwtClaimsSet.builder()`, `ResponseCookie.from()` | Built |
-| [Proxy](#proxy) | Structural | Caching and transactions without touching business code | Spring AOP proxies for `@Cacheable`, `@Transactional`, `@PreAuthorize` | Built |
-| [Chain of Responsibility](#chain-of-responsibility) | Behavioural | Security filters; the 11 waitlist eligibility checks | `SecurityFilterChain`; `EligibilityRule` chain | Built / Week 3 |
-| [Strategy](#strategy) | Behavioural | Swap waitlist ranking and offer-deadline rules; policy simulation | `RankingStrategy`, `DeadlineStrategy`, `PasswordEncoder` | Week 3 (Built for passwords) |
-| [State](#state) | Behavioural | Legal transitions for slot, visit, offer, vacancy | `VisitState.canMoveTo`, `OfferState` | Week 2-3 |
-| [Observer / domain events](#observer--domain-events) | Behavioural | A cancellation starts recovery; an offer triggers a message | `ApplicationEventPublisher`, `@TransactionalEventListener` | Week 2-3 |
-| [Command](#command) | Behavioural | Staff and patient actions with idempotency and audit | `BookingCommand` sealed records | Week 2 |
-| [Template Method](#template-method) | Behavioural | Every background job: claim, recheck, handle, retry | `AbstractJob` | Week 2 |
-| [Factory](#factory) | Creational | Create the right offer and delivery for a channel | `OfferFactory`, `DeliveryChannelFactory` | Week 3 |
-| [Specification](#specification) | Behavioural | Composable slot and admin search filters | `SlotSpecifications` (JPA `Specification`) | Week 2 |
-| [Repository](#repository) | Architectural | Collection-like access to aggregates | Spring Data repositories in `directory` | Built |
-| [Transactional outbox](#transactional-outbox) | Integration | Never lose a notification or a recovery step | `OutboxWriter`, `OutboxDispatcher` | Week 2 |
+| Pattern | Kind | Feature that needs it | Class(es) |
+|---|---|---|---|
+| [Facade](#facade) | Structural | One call for the whole sign-in flow | `SignInService` |
+| [Adapter](#adapter) | Structural | JWT to `Actor`; inbox and sandbox email behind one delivery interface | `ActorJwtConverter`, `InboxChannel`, `SandboxEmailChannel` |
+| [Ports and adapters](#ports-and-adapters-hexagonal) | Architectural | Keep lower modules free of higher ones | `SessionRevocationCheck`, `DisruptionCaseGuard` |
+| [Builder](#builder) | Creational | Assemble JWT claims and cookies step by step | `JwtClaimsSet.builder()`, `ResponseCookie.from()` |
+| [Proxy](#proxy) | Structural | Caching, transactions and security without touching business code | Spring AOP proxies for `@Cacheable`, `@Transactional`, `@PreAuthorize` |
+| [Template Method](#template-method) | Behavioural | Every booking write: discover, lock, re-read clock, guard, apply | `BookingCommand` |
+| [Chain of Responsibility](#chain-of-responsibility) | Behavioural | Security filters; the 11 waitlist eligibility checks | `SecurityFilterChain`; `EligibilityRule.CHAIN` |
+| [Strategy](#strategy) | Behavioural | Swap recovery numbers per policy; pick a job handler by event type | `RecoveryPolicy`, `JobHandler`, `DeliveryChannel`, `PasswordEncoder` |
+| [State](#state) | Behavioural | Legal visit transitions with role and time guards | `VisitState`, `VisitTransitionService` |
+| [Observer / domain events](#observer--domain-events) | Behavioural | A cancellation starts recovery; a fill closes the vacancy | `VisitCancelled`, `VisitBooked`, `VisitMoved`, `ReservationClosed`, `SlotsBlocked`, `CapacityAdded`; `RecoveryListeners`, `CaseService` |
+| [Command + idempotency](#command-and-idempotency) | Behavioural | Retried writes give the stored answer, never a second booking | `IdempotencyGuard`, `request_result` |
+| [Sealed result types](#sealed-result-types) | Functional | The engine's decisions are values the compiler checks exhaustively | `Deadline`, `NextStep`, `JobHandler.Outcome` |
+| [Repository](#repository) | Architectural | Collection-like access to simple aggregates | Spring Data repositories in `directory` |
+| [Transactional outbox](#transactional-outbox) | Integration | Never lose a notification or a recovery step | `OutboxWriter`, `OutboxDispatcher` |
+| [Observer over the wire](#server-sent-events-as-hints) | Integration | Screens refresh when something changes | `LiveHub`, `useLiveUpdates` |
 
 ## Facade
 `SignInService` hides four collaborators (password check, session store, refresh tokens, access-token issuer) behind three methods: `signIn`, `refresh`, `signOut`. The controller never sees the moving parts.
 
 ## Adapter
-`ActorJwtConverter` adapts Spring's `Jwt` to our `ActorAuthentication`, so the rest of the code keeps using `CurrentActor.require()` exactly as before the move to JWT. `AuthSessions` adapts a JDBC table to the `SessionRevocationCheck` interface. Later, `InboxChannel`, `CallTaskChannel` and `EmailChannel` adapt three very different delivery mechanisms to one `DeliveryChannel` interface.
+`ActorJwtConverter` adapts Spring's `Jwt` to our `ActorAuthentication`. In delivery, `InboxChannel` (a row in `inbox_item`) and `SandboxEmailChannel` (SMTP to `.test` addresses only) adapt two very different mechanisms to one `DeliveryChannel` interface, so `NotificationHandler` just loops over the enabled channels.
 
 ## Ports and adapters (hexagonal)
-A port is an interface owned by the core; an adapter implements it at the edge. `common.security` owns `SessionRevocationCheck`; `identity` implements it. The recovery engine (Week 3) will take plain records in and return a `NextStep` out, with no Spring or SQL inside, which is why it can be unit tested exhaustively and replayed by the policy simulator.
+A port is an interface owned by the inner module; an adapter implements it in an outer one. `common.security` owns `SessionRevocationCheck`; `identity` implements it. `booking` owns `DisruptionCaseGuard` ("is this visit's case still open?"); `disruption` implements it. Without the port, booking would have to import disruption while disruption already calls booking: a cycle that `ModularityTest` would reject.
 
 ## Builder
 `JwtClaimsSet.builder()` in `AccessTokenIssuer` adds optional claims (`patient_id` only for patients, `doctor_id` only for doctors) without a constructor with ten nullable arguments. `ResponseCookie.from(...)` builds the refresh cookie.
 
 ## Proxy
-Spring wraps beans in proxies to add behaviour around a method call. `@Cacheable` on `AuthSessions.isActive` returns a cached answer without running the method; `@Transactional` opens and commits a transaction; `@PreAuthorize` checks the role first. A known trap: calling such a method from inside the same class bypasses the proxy, which is why caching lives on `AuthSessions` and not inside `SignInService`.
-
-## Chain of Responsibility
-Spring Security itself is a chain: each filter handles its concern (trace id, CSRF, bearer token, authorisation) and passes the request on. The recovery engine (Week 3) uses the same idea for its 11 eligibility checks: each `EligibilityRule` either returns an exclusion reason or passes the entry to the next rule, and the first reason found is logged.
-
-## Strategy
-`PasswordEncoder` is a strategy already (`DelegatingPasswordEncoder` picks BCrypt or Argon2 by the hash prefix). In Week 3, `RankingStrategy` (FIFO by join time today) and `DeadlineStrategy` (min(now + 10 min, start - max(20 min, notice))) are interfaces, so the policy simulator can replay a day with "most urgent first" and compare fill rates.
-
-## State
-Each lifecycle enum knows its legal next states (`canMoveTo`). Services call `transition(target)`, which throws `INVALID_TRANSITION` (409) otherwise. The database repeats the rule with `CHECK` constraints and partial unique indexes.
-
-## Observer / domain events
-Booking publishes `VisitCancelled`; recovery listens with `@TransactionalEventListener(phase = AFTER_COMMIT)`, so recovery only starts if the cancellation really committed. Booking does not import recovery, which keeps the module graph acyclic. For durability the listener writes an outbox job rather than doing the work in memory.
-
-## Command
-Each write is a record (`HoldCommand`, `ConfirmCommand`, ...) carrying the actor, the idempotency key and the inputs. Commands can be hashed for idempotency, logged for audit, and replayed in tests.
+Spring wraps beans in proxies to add behaviour around a method call. `@Cacheable` on `AuthSessions.isActive` returns a cached answer; `@Transactional` opens and commits a transaction; `@PreAuthorize` checks the role first. Two traps we hit and documented: a call from inside the same class bypasses the proxy, and a `RuntimeException` that crosses a `@Transactional` proxy marks the whole transaction rollback-only even if the caller catches it. That second trap is why `ProposalService.send` runs each proposal in its own `REQUIRES_NEW` transaction instead of catching errors inside one.
 
 ## Template Method
-`AbstractJob.run(job)` is `final` and fixes the order: claim with a lease, `isStillRelevant`, `handle`, mark DONE, or retry with backoff and finally FAILED. Subclasses (`OfferNotificationJob`, `ReminderJob`, `RecoveryNextJob`) only implement the two abstract steps.
+`BookingCommand<T, R>.run()` is `final` and fixes the order every booking write must follow (spec 14.3):
 
-## Factory
-`OfferFactory` builds a PENDING offer plus its exclusive reservation and deadline in one place, so every offer is created consistently. `DeliveryChannelFactory` picks inbox or call task from the patient's preference.
+1. `discover()` reads ids without locks,
+2. `lock()` takes row locks in the global order doctor, patient, slots, reservations, visits,
+3. the clock is read again **after** the locks (a hold that expired while we waited must fail),
+4. `guard()` checks the business rules on the locked rows,
+5. `apply()` writes.
 
-## Specification
-Search filters (doctor, specialty, date range, location) are small `Specification<Slot>` objects combined with `and()`, instead of one query string built with many `if`s.
+Each operation (`hold`, `consume`, `cancel`, `applyAbsence` ...) is an anonymous subclass that fills in the steps. Forgetting to re-read the clock, or locking in the wrong order, is impossible by construction.
+
+## Chain of Responsibility
+Spring Security is a chain of filters. The recovery engine uses the same idea for its 11 eligibility checks (spec 8.3): `EligibilityRule.CHAIN` is an ordered list of small rules (`ENTRY_INACTIVE`, `OPTED_OUT`, `DOCTOR_MISMATCH`, ... `DAILY_LIMIT`). Each returns an exclusion reason or passes; the first reason is recorded in `offer_skip`. Adding a rule is adding a line, the engine does not change (open/closed principle).
+
+## Strategy
+`RecoveryPolicy` is the set of tunable numbers (offer window, cutoff, minimum reply time, daily limit, shared or split queue). The live system builds it from configuration; the policy simulator builds variants (`withOfferWindow(5 min)`, `15 min`) and replays the same days through the same `RecoveryEngine`. `JobHandler` implementations are strategies picked by event type in `OutboxDispatcher`. Feature flags (`carerelay.features.*`) switch P1 behaviour on and off.
+
+## State
+`VisitState` is an enum whose constants know their legal next states; the manual transitions also carry the role allowed to make them and a time guard ("check-in opens 30 minutes before the start", "a no-show only after the scheduled end"). `VisitTransitionService` asks `VisitState.find(from, to, role)` and answers 409 `INVALID_TRANSITION` or 403. The database repeats the rule with `CHECK` constraints and partial unique indexes.
+
+## Observer / domain events
+Booking publishes records such as `VisitCancelled`, `VisitBooked`, `VisitMoved`, `ReservationClosed`. Recovery (`RecoveryListeners`) and disruption (`CaseService`) listen with plain `@EventListener`, which runs **synchronously inside the publisher's transaction**: the vacancy row and the outbox job commit together with the cancellation, or not at all. Booking never imports waitlist or disruption. Slow or failure-prone work (sending messages, choosing the next candidate) is not done in the listener; the listener only writes an outbox job. See [ADR 0008](adr/0008-synchronous-domain-events-plus-outbox.md).
+
+## Command and idempotency
+Every booking-type write carries an `Idempotency-Key` header. `IdempotencyGuard.execute(actor, command, key, target, body, work)` opens the transaction, inserts a `request_result` row (unique on actor + command + key), runs the work and stores the response in the same transaction. A retry with the same key and body gets the stored response with `Idempotent-Replay: true`; the same key with a different body gets 409 `KEY_REUSED`. See [ADR 0007](adr/0007-idempotency-keys.md).
+
+## Sealed result types
+Java 21 sealed interfaces make the engine's answers explicit: `Deadline` is `OfferUntil | Skip | CutoffPassed`; `NextStep` is `MakeOffer | ReleaseToPublic | AwaitStartThenUnfilled | CloseUnfilled`. `RecoveryCoordinator` switches over them with record patterns, and the compiler fails the build if a case is missing.
 
 ## Repository
-Spring Data repositories (`DoctorRepository`, `SpecialtyRepository`, `LocationRepository`) give collection-like access for simple CRUD. Locking and range queries use `JdbcClient` directly, because explicit SQL is clearer there.
+Spring Data repositories (`DoctorRepository`, `SpecialtyRepository`, `LocationRepository`) give collection-like access for simple CRUD. Locking and range queries use `JdbcClient` with explicit SQL, because the locks and their order must be visible.
 
 ## Transactional outbox
-Writing "send this message" as a row in the same transaction as the business change guarantees both happen or neither does. A worker then delivers it at least once; handlers are idempotent (unique `dedupe_key`) so a retry never sends twice.
+Writing "send this message" or "run the next recovery step" as a row in the same transaction as the business change guarantees both happen or neither does. `OutboxDispatcher` claims due rows with `FOR UPDATE SKIP LOCKED` and a 30-second lease, runs the handler in a new transaction, and retries after 15 s and 60 s before marking the job FAILED and alerting staff. Handlers re-check relevance (an offer that already expired is SKIPPED, never delivered), and unique `dedupe_key` / `(recipient, event_key)` make a retry harmless.
+
+## Server-Sent Events as hints
+`LiveHub` keeps one `SseEmitter` per open screen and, **after commit**, sends a tiny hint ("APPOINTMENT changed"). The browser never trusts the hint's data: `useLiveUpdates` invalidates the matching TanStack Query caches and re-reads the authoritative API. After a disconnect it refreshes everything, so a missed hint costs one refetch, never a wrong screen. See [ADR 0009](adr/0009-sse-hints-not-state.md).

@@ -7,6 +7,7 @@ import {
 import { api } from '../../api/client';
 import type { VisitDetail as Detail } from '../../api/types';
 import { useAction } from '../../api/useAction';
+import { useMe } from '../../auth/useMe';
 import { ConfirmDialog, ErrorNote, Loading, PageHeader, StatusChip, errorText, humanize } from '../../components/ui';
 import { slotLabel, whenIst } from '../../time/ist';
 import { tokens } from '../../theme';
@@ -22,6 +23,7 @@ export function VisitDetail() {
   const { id } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const { data: me } = useMe();
   const detail = useQuery({ queryKey: ['visit', id], queryFn: () => api<Detail>(`/appointments/${id}`) });
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState<string>('PATIENT_CONFLICT');
@@ -37,10 +39,12 @@ export function VisitDetail() {
 
   return (
     <>
-      <PageHeader title="Visit details" actions={<Button component={RouterLink} to="/visits">All visits</Button>} />
+      <PageHeader title="Visit details" actions={me?.role === 'ADMIN'
+        ? <Button component={RouterLink} to="/admin/board">Front desk</Button>
+        : <Button component={RouterLink} to="/visits">All visits</Button>} />
       {params.get('booked') && v.status === 'BOOKED' && (
         <Alert severity="success" sx={{ mb: 2 }}>
-          Booked. Your reference is <b>{v.referenceCode}</b>. A confirmation is in your inbox.
+          Booked{me?.role === 'ADMIN' ? ` for ${v.patientAlias}` : ''}. The reference is <b>{v.referenceCode}</b>. A confirmation is in the patient's inbox.
         </Alert>
       )}
       {cancel.isSuccess && (

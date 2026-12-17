@@ -7,25 +7,50 @@ The build follows the *CareRelay 2.0 Complete Build Spec*. Open decisions and as
 [docs/decisions.md](docs/decisions.md). The engineering design (HLD, LLD, security, design patterns,
 concepts and ADRs, with Mermaid diagrams) is in [docs/architecture](docs/architecture/README.md).
 
-## What works so far (Week 1)
+## What works
 
-- Stateless sign-in with Spring Security's OAuth2 resource server: RS256 JWT access tokens (15 minutes), rotating
-  refresh tokens in an HttpOnly cookie with reuse detection, a 5-try login lock, and three roles.
-- Patient self-registration (the role is always PATIENT).
-- Specialties, locations and doctor profiles, scoped to one clinic (workspace).
-- The full PostgreSQL schema (Flyway `V1__baseline.sql`), including the constraints that stop a doctor or a
-  patient from being double-booked.
-- Weekly hours, breaks and closures turn into 30-minute (or 15 or 60) slots for the next 28 days. Publishing
-  uses a version check and is refused if it would remove a held or booked time. Generation runs on publish,
-  at start-up and nightly at 00:15 IST, and running it twice changes nothing.
-- **Find a time**: search by specialty, doctor and clinic-local day, with the 20-minute booking cutoff.
-- **My schedule** (doctor) and **Schedules** (admin): weekly hours and the generated times for each day.
+Everything in the build spec's P0 (BR01-BR09) and P1 (BR10), end to end in the API and the browser.
 
-Next: holds, booking, moving and cancelling (Week 2), then the waiting list and recovery (Week 3).
+**Patients**
+- Find a time, hold it for 5 minutes (countdown from server time), confirm, get a reference like `CR-7K2M-QX`.
+- My visits with history; move to another time (the old visit stays booked until the new one is confirmed);
+  cancel with a reason; "tell me if an earlier time opens".
+- Waiting lists per doctor with date range, weekday time windows, notice and channel (inbox or phone call);
+  pause or leave.
+- Exclusive offers with a hard deadline: yes books (or moves) at once, no or silence passes it to the next person,
+  and a late reply never touches the current appointment.
+- A private simulated inbox: confirmations, 24-hour reminders, cancellations, offers, disruption notices,
+  replacement proposals (accept or decline).
 
-| Find a time | Doctor schedule |
-|---|---|
-| ![Find a time](docs/screenshots/week1-find.png) | ![My schedule](docs/screenshots/week1-doctor.png) |
+**Doctors**
+- Today's list (start and complete visits), weekly schedule, and Block time with an impact preview.
+
+**Reception (admin)**
+- Front desk board: every time of the day by doctor, coloured by state; check in, undo, no-show, left unseen;
+  book for a patient (both identities recorded).
+- Calls: phone offers with their deadline and call outcomes; late-cancel alerts; overdue reviews.
+- Openings: the review queue for times freed by a move (30 minutes, then auto-published) and the recovery state of
+  every opening.
+- Disruption cases after a doctor absence: rebook (keeps the visit's history), send replacement proposals in bulk,
+  or cancel with a recorded follow-up. Lifting an absence is refused while cases are open.
+- Walk-in queue, clinic report (utilisation, booking and attended recovery with numerators and denominators,
+  attribution, days gained, workload), policy simulation (30 days x 10 seeds, three policies), operations panel
+  (job backlog, failures with retry, worker pause, demo clock and data reset), clinic setup.
+
+**Under the hood**
+- Recovery engine as pure Java (11-rule eligibility chain, deadline rule, FIFO ranking), driven by an outbox
+  worker with leases and retries; the policy simulator replays the same engine.
+- Every booking write takes row locks in one fixed order and re-reads the clock after locking; database
+  constraints back every invariant. Idempotency keys make retries safe. Live updates over Server-Sent Events.
+- The five open guesses (A-01 to A-05) are plain settings in `application.yml`, so changing one is a config change.
+
+| Hold a time | Exclusive offer | Front desk |
+|---|---|---|
+| ![Hold](docs/screenshots/03-hold.png) | ![Offer](docs/screenshots/08-offer.png) | ![Board](docs/screenshots/12-board.png) |
+
+| Block time preview | Policy simulation | Staff booking |
+|---|---|---|
+| ![Block time](docs/screenshots/11-doctor-block-preview.png) | ![Simulation](docs/screenshots/22-experiments.png) | ![Staff booking](docs/screenshots/24-staff-booked.png) |
 
 ## Versions
 
@@ -122,13 +147,22 @@ npm test
 
 | Test | What it proves |
 |---|---|
-| `T01AccessBoundariesTest` | A patient cannot see another patient's visit; nothing leaks across workspaces; a doctor cannot read or change a colleague's schedule; staff actions record the staff identity; registration never accepts a role; a forged or revoked token is refused; login lock works. The staff-assisted *booking* part of T01 comes with holds in Week 2. |
+| `T01AccessBoundariesTest` | A patient cannot see another patient's visit; nothing leaks across workspaces; a doctor cannot read or change a colleague's schedule; staff actions record the staff identity; registration never accepts a role; a forged or revoked token is refused; login lock works. |
+| `T03BookingRaceTest` | 100 patients race for one slot: exactly one 201 and 99 conflicts. Confirm twice with one key: one visit. Same key with a different body: 409. Staff booking records staff and patient (rest of T01). |
+| `T04MoveCancelExpiryTest` | Confirming at the exact expiry instant fails; one second earlier works. A move keeps the old visit until confirm. Cancel racing a move: exactly one wins. A failure injected after closing the old visit rolls everything back. |
+| `T05VisitStatesTest` | Completion before check-in is 409; the check-in, start, complete path works with the right roles; a premature no-show is refused; an unresolved visit stays unknown. |
+| `T06RecoveryScenarioTest` | Replays spec 8.5 minute by minute: A skipped, B's call offer expires, C (EARLIER) accepts at 10:14, 14 days gained, the old slot goes to REVIEW. Plus decline, repeated decline and opt-out variants. |
+| `T07AbsenceCasesTest` | Blocking two days with 25 visits: exactly 25 cases, no bookable blocked slot, no offers; repeating changes nothing; lifting with open cases is refused. |
+| `T08OutboxAndReportTest` | A worker that dies after claiming a job: the confirmation still appears exactly once. An offer that expired while the worker was down is never delivered. The spec 18 example gives 70% and 55%. |
+| `T09WalkInAndLiveTest` | A walk-in stays queued while someone holds the last slot; the live stream opens and the board re-read is authoritative. |
+| `RecoveryEngineTest` | Pure unit tests of the deadline rule, all eleven eligibility checks and ranking (spec tables D, F, R). |
+| `PolicySimulatorTest` | Same seed, same result; waiting-list policies recover more than public release only. |
 | `T02ScheduleAndSearchTest` | The spec's 3-hour example gives five slots, and publishing twice still gives five. Changing to 60-minute visits over a booked 09:30 is refused and the booking stays. Stale versions get 412. Search respects IST day boundaries, the 20-minute cutoff, booked times and paging. |
 | `SlotGeneratorTest` | Splitting, dropped partial intervals, breaks, closures, effective dates, rule validation, idempotence. |
 | `TokenLifecycleTest` | Token claims and 15-minute expiry, refresh rotation, reuse detection revoking the session, the two-tab race, logout, CSRF on refresh, disabled accounts, and the public JWK set. |
-| `ArchitectureTest` | Module boundaries (ArchUnit). |
+| `ArchitectureTest` | Module boundaries (ArchUnit): only booking writes visits, the engine is pure, no `Instant.now()` in business code. |
 | `ModularityTest` | Spring Modulith: no cycles or internal access between modules; writes module diagrams to `target/spring-modulith-docs`. |
-| Frontend (Vitest) | IST formatting and grouping; Find screen results, empty state, error retry and sign-in redirect. |
+| Frontend (Vitest) | IST formatting and grouping; Find screen; offer page countdown from server time, accept with an Idempotency-Key, ended and refused offers; `useAction` reuses its key on retry. |
 
 ## Run everything in Docker (optional)
 

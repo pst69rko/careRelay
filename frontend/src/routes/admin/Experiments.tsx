@@ -22,7 +22,7 @@ export function Experiments() {
     <>
       <PageHeader title="Policy simulation"
         intro="Synthetic data only. The same cancellations are replayed under each policy with the real recovery engine, for ten random seeds."
-        actions={<Button variant="contained" disabled={run.isPending} onClick={() => run.mutate({ path: '/admin/experiments', json: {} })}>
+        actions={<Button variant="contained" disabled={run.isPending} onClick={() => run.mutate({ path: '/admin/experiments' })}>
           {run.isPending ? 'Running...' : 'Run 30 days × 10 seeds'}</Button>} />
       {run.isError && <Alert severity="error">{errorText(run.error)}</Alert>}
       {list.isLoading && <Loading />}

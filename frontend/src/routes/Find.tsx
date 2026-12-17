@@ -91,12 +91,12 @@ export function Find() {
         <TextField select label="Specialty" value={specialtyId} onChange={(e) => setFilter('specialtyId', e.target.value)}
           slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }} sx={{ flex: '1 1 200px' }}>
           <MenuItem value="">Any specialty</MenuItem>
-          {specialties.data?.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
+          {specialties.data?.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>) ?? []}
         </TextField>
         <TextField select label="Doctor" value={doctorId} onChange={(e) => setFilter('doctorId', e.target.value)}
           slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }} sx={{ flex: '1 1 200px' }}>
           <MenuItem value="">Any doctor</MenuItem>
-          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName}</MenuItem>)}
+          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName}</MenuItem>) ?? []}
         </TextField>
         <Box component="fieldset" sx={{ border: 0, p: 0, m: 0, flex: '3 1 420px' }}>
           <Typography component="legend" sx={{ fontWeight: 600, fontSize: 15, mb: 0.75 }}>Day</Typography>

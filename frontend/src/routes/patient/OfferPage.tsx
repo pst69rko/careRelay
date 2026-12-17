@@ -57,14 +57,14 @@ export function OfferPage() {
         {!open && !reply.isSuccess && (
           <Alert severity="warning" sx={{ mt: 2 }}>This offer has ended. Your current appointment is unchanged.</Alert>
         )}
-        <Stack direction="row" sx={{ mt: 3, gap: 1.5 }}>
+        {!reply.isSuccess && <Stack direction="row" sx={{ mt: 3, gap: 1.5 }}>
           <Button variant="contained" size="large" disabled={!open || reply.isPending} onClick={() => send('ACCEPT')}>
             Yes, book it
           </Button>
           <Button variant="outlined" size="large" disabled={!open || reply.isPending} onClick={() => send('DECLINE')}>
             No, thanks
           </Button>
-        </Stack>
+        </Stack>}
       </Paper>
     </>
   );

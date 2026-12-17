@@ -46,7 +46,7 @@ export function WaitlistNew() {
         {me?.role === 'ADMIN' && <PatientPicker value={patient} onChange={setPatient} />}
         <TextField select label="Doctor" required value={doctorId} disabled={!!originalVisitId}
           onChange={(e) => setDoctorId(e.target.value)}>
-          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName} · {d.specialty}</MenuItem>)}
+          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName} · {d.specialty}</MenuItem>) ?? []}
         </TextField>
         <Stack direction="row" sx={{ gap: 2, flexWrap: 'wrap' }}>
           <TextField type="date" label="From" value={from} onChange={(e) => setFrom(e.target.value)}

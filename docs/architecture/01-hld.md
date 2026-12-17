@@ -77,18 +77,25 @@ flowchart TB
     waitlist["waitlist + recovery<br/>entries, vacancies, offers,<br/>RecoveryEngine (pure)"]
     disruption["disruption<br/>absences, disruption cases"]
     delivery["delivery<br/>outbox dispatcher, inbox,<br/>call tasks, email adapter"]
-    reporting["reporting<br/>clinic metrics (read only)"]
-    common["common (open shared kernel)<br/>security, errors, audit, time, outbox writer"]
-    demo["demo<br/>seed data, demo clock"]
+    reporting["reporting<br/>clinic metrics, integrity check (read only)"]
+    walkin["walkin (P1)<br/>walk-in queue"]
+    live["live (P1)<br/>SSE change hints"]
+    simulation["simulation (P1)<br/>policy simulator"]
+    common["common (open shared kernel)<br/>security, errors, audit, time,<br/>outbox writer, idempotency, inbox writer"]
+    demo["demo<br/>seed data, demo clock, reset"]
 
     web --> identity & directory & availability & booking & waitlist & disruption & reporting
     availability --> directory
     booking --> availability
     waitlist -- "accept offer via BookingService" --> booking
     disruption -- "move / cancel via BookingService" --> booking
-    booking -. "VisitCancelled event" .-> waitlist
-    waitlist -. "OfferCreated event" .-> delivery
-    disruption -. "VisitDisrupted event" .-> delivery
+    walkin -- "hold + confirm" --> booking
+    simulation -- "engine named interface" --> waitlist
+    booking -. "VisitCancelled / VisitBooked / VisitMoved / ReservationClosed" .-> waitlist
+    booking -. "VisitMoved / ReservationClosed" .-> disruption
+    disruption -. "DisruptionCaseGuard port" .-> booking
+    waitlist & disruption & booking -. "outbox jobs" .-> delivery
+    common -. "LiveHint after commit" .-> live
     demo --> availability
     identity & directory & availability & booking & waitlist & disruption & delivery & reporting --> common
 ```
@@ -100,11 +107,14 @@ Solid arrows are direct calls to another module's public service. Dotted arrows 
 | `identity` | Built (JWT in this change) | `user_account`, `auth_session`, `refresh_token` | `SignInService`, `AccountService` |
 | `directory` | Built | `specialty`, `doctor`, `location`, `patient` | `DirectoryService` |
 | `availability` | Built | `schedule_rule`, `rule_break`, `schedule_exception`, `slot` | `ScheduleService`, `SlotSearchService` |
-| `booking` | Week 2 (read side built) | `reservation`, `appointment`, `request_result` | `BookingService`, `VisitTransitionService` |
-| `waitlist` | Week 3 | `wait_entry`, `vacancy`, `offer`, `call_task` | `WaitlistService`, `OfferReplyService` |
-| `disruption` | Week 3 | `absence`, `disruption_case` | `AbsenceService`, `CaseService` |
-| `delivery` | Weeks 2-4 | `outbox_job`, `inbox_item` | Events only |
-| `reporting` | Week 4 | none (reads) | `ClinicReportQuery` |
+| `booking` | Built | `reservation`, `appointment` | `BookingService`, events, `DisruptionCaseGuard` port |
+| `waitlist` | Built | `wait_entry`, `wait_window`, `vacancy`, `offer`, `offer_skip`, `call_task` | `WaitlistService`, `OfferService`, `engine` named interface |
+| `disruption` | Built | `absence`, `disruption_case` | `AbsenceService`, `CaseService`, `ProposalService` |
+| `delivery` | Built | `outbox_job`, `inbox_item` (rows written via `common`) | `OutboxDispatcher` (workers), inbox and ops endpoints |
+| `reporting` | Built | none (reads) | `ReportService`, integrity query |
+| `walkin` | Built (P1) | `walk_in` | `WalkInService` |
+| `live` | Built (P1) | none | `LiveHub` |
+| `simulation` | Built (P1) | `experiment` | `ExperimentService`, `PolicySimulator` |
 | `common` | Built | `decision_event` | Everything (open module) |
 
 **Rules enforced by tests**
@@ -112,7 +122,9 @@ Solid arrows are direct calls to another module's public service. Dotted arrows 
 - No dependency cycles between modules, and no use of another module's internal sub-packages (`ModularityTest`, Spring Modulith).
 - `common` depends on no business module (`ArchitectureTest`, ArchUnit).
 - Repositories are private to their module; other modules call services (`ArchitectureTest`).
-- Only `booking` writes the `appointment` table. Recovery and disruption go through `BookingService` (Week 2 adds the ArchUnit rule).
+- Only `booking` writes slots, reservations and visits: no class outside booking may use `BookingStore`, `BookingCommand`, `VisitState` or `VisitTransitionService` (`ArchitectureTest`).
+- The recovery engine depends on no Spring, SQL, servlet or `common` class (`ArchitectureTest`).
+- No business code calls `Instant.now()`; time always comes from the injected `Clock` so tests and the demo clock can move it (`ArchitectureTest`).
 
 ## 5. Deployment
 
@@ -138,10 +150,10 @@ flowchart LR
 | Authorization | URL rules in the filter chain, role rules with `@PreAuthorize`, ownership in services (404, never 403, for someone else's record) | Controllers, services |
 | Multi-tenancy | Every row carries `clinic_id`; it comes from the token, never from the request | All queries |
 | Transactions | One `@Transactional` command service per use case; lock order doctor, patient, slot, reservation, visit, offer | Services |
-| Idempotency | `Idempotency-Key` header stored in `request_result` with a request hash | Week 2 |
+| Idempotency | `Idempotency-Key` header stored in `request_result` with a request hash | Built ([ADR 0007](adr/0007-idempotency-keys.md)) |
 | Errors | One `ApiError` JSON shape, stable `ErrorCode` values, field errors for validation | `GlobalExceptionHandler` |
 | Time | One injected `Clock`; tests and the demo move it; IST for rules, UTC in storage | `ClockConfig`, `ClinicTime` |
 | Audit | `decision_event` row per state change, actor and subject patient kept apart | `DecisionEventWriter` |
-| Background work | Outbox rows written with the business change, claimed by workers with leases and retries | Week 2 |
+| Background work | Outbox rows written with the business change, claimed by workers with leases and retries | Built |
 | Observability | `X-Trace-Id` filter, trace id in logs and audit, Actuator, Micrometer counters | `TraceIdFilter` |
 | Caching | Spring Cache abstraction, Caffeine in-process; first use: active-session lookups | `CacheConfig` |

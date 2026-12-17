@@ -10,3 +10,6 @@ An ADR records one significant decision: the context, the options considered, wh
 | [0004](0004-spring-modulith-boundaries.md) | Verify module boundaries with Spring Modulith and ArchUnit | Accepted |
 | [0005](0005-pessimistic-locking-for-booking.md) | Row locks in a fixed order plus database constraints for booking | Accepted |
 | [0006](0006-pure-recovery-engine.md) | Recovery rules as a pure engine with pluggable strategies | Accepted |
+| [0007](0007-idempotency-keys.md) | Idempotency keys stored in the same transaction as the write | Accepted |
+| [0008](0008-synchronous-domain-events-plus-outbox.md) | Synchronous domain events in the transaction; outbox for slow work | Accepted |
+| [0009](0009-sse-hints-not-state.md) | Server-Sent Events carry hints, never state | Accepted |
