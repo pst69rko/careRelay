@@ -1,7 +1,7 @@
 import { AppBar, Box, Button, Toolbar, Typography } from '@mui/material';
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { api } from '../api/client';
+import { api, setAccessToken } from '../api/client';
 import { useMe } from '../auth/useMe';
 import { tokens } from '../theme';
 
@@ -16,8 +16,12 @@ export function Layout() {
   if (me?.role === 'ADMIN') links.push({ to: '/admin/schedules', label: 'Schedules' });
 
   async function signOut() {
-    await api('/session', { method: 'DELETE' });
-    qc.clear();
+    try {
+      await api('/session', { method: 'DELETE' });
+    } finally {
+      setAccessToken(null);
+      qc.clear();
+    }
     navigate('/login');
   }
 

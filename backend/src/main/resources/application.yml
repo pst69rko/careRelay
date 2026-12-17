@@ -11,21 +11,15 @@ spring:
       ddl-auto: validate
   flyway:
     locations: classpath:db/migration
-  session:
-    jdbc:
-      initialize-schema: never   # tables come from Flyway V2
-    timeout: 8h
+  cache:
+    cache-names: activeSessions
+    caffeine:
+      spec: maximumSize=10000,expireAfterWrite=30s   # revoke() evicts at once; this bounds staleness elsewhere
   jackson:
     time-zone: Asia/Kolkata
 
 server:
   port: ${PORT:8080}
-  servlet:
-    session:
-      cookie:
-        http-only: true
-        same-site: lax
-        secure: ${COOKIE_SECURE:false}
 
 management:
   endpoints:
@@ -47,6 +41,14 @@ carerelay:
   booking-cutoff: 20m
   search-page-size: 50
   generator-cron: "0 15 0 * * *"
+  security:
+    issuer: carerelay
+    audience: carerelay-api
+    access-token-ttl: 15m
+    refresh-token-ttl: 7d
+    session-max-age: 30d
+    private-key: ${JWT_PRIVATE_KEY:}     # PKCS#8 PEM; empty = temporary key generated at start-up
+    cookie-secure: ${COOKIE_SECURE:false}
   rate-limits:
     login-failures: 5
     login-lock: 5m

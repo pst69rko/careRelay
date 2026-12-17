@@ -1,4 +1,10 @@
-/** Small fetch wrapper: JSON, session cookie, CSRF header on writes, and the server clock offset. */
+/**
+ * Small fetch wrapper: JSON, bearer access token, silent refresh, and the server clock offset.
+ *
+ * The access token (a JWT, 15 minutes) lives only in this module's memory, never in localStorage, so a
+ * script injected into the page cannot steal it from storage. The refresh token is an HttpOnly cookie the
+ * browser sends only to /api/v1/session/*; when a call comes back 401 we refresh once and retry.
+ */
 
 export interface FieldError {
   field: string;
@@ -47,20 +53,69 @@ async function ensureCsrf(): Promise<string> {
   return token ? decodeURIComponent(token) : '';
 }
 
+let accessToken: string | null = null;
+let refreshing: Promise<boolean> | null = null;
+
+export interface TokenResponse<M> {
+  accessToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
+  expiresAt: string;
+  me: M;
+}
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token;
+}
+
+/** Swaps the refresh cookie for a new access token. Concurrent callers share one request. */
+export function refreshAccessToken(): Promise<boolean> {
+  refreshing ??= (async () => {
+    try {
+      const res = await fetch('/api/v1/session/refresh', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json', 'X-XSRF-TOKEN': await ensureCsrf() },
+      });
+      if (!res.ok) {
+        accessToken = null;
+        return false;
+      }
+      const body = (await res.json()) as TokenResponse<{ serverNow?: string }>;
+      accessToken = body.accessToken;
+      recordServerNow(body.me?.serverNow);
+      return true;
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+
+const COOKIE_ENDPOINTS = ['/session', '/session/refresh'];
+
 export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
-  const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
-  if (init.json !== undefined) headers.set('Content-Type', 'application/json');
-  if (method !== 'GET' && method !== 'HEAD') headers.set('X-XSRF-TOKEN', await ensureCsrf());
+  const cookieCall = COOKIE_ENDPOINTS.includes(path) && method === 'POST';
 
-  const res = await fetch('/api/v1' + path, {
-    ...init,
-    method,
-    headers,
-    credentials: 'same-origin',
-    body: init.json !== undefined ? JSON.stringify(init.json) : init.body,
-  });
+  const send = async () => {
+    const headers = new Headers(init.headers);
+    headers.set('Accept', 'application/json');
+    if (init.json !== undefined) headers.set('Content-Type', 'application/json');
+    if (cookieCall) headers.set('X-XSRF-TOKEN', await ensureCsrf());
+    if (accessToken && !cookieCall) headers.set('Authorization', `Bearer ${accessToken}`);
+    return fetch('/api/v1' + path, {
+      ...init,
+      method,
+      headers,
+      credentials: 'same-origin',
+      body: init.json !== undefined ? JSON.stringify(init.json) : init.body,
+    });
+  };
+
+  let res = await send();
+  if (res.status === 401 && !cookieCall && (await refreshAccessToken())) res = await send();
+
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   const body = text ? JSON.parse(text) : undefined;
@@ -74,5 +129,9 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
     );
   }
   if (body && typeof body === 'object' && 'serverNow' in body) recordServerNow(body.serverNow);
+  if (body && typeof body === 'object' && 'accessToken' in body) {
+    accessToken = body.accessToken;
+    recordServerNow(body.me?.serverNow);
+  }
   return body as T;
 }

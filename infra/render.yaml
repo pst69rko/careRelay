@@ -13,6 +13,8 @@ services:
         value: "true"
       - key: CARERELAY_DEMO_PASSWORD
         sync: false
+      - key: JWT_PRIVATE_KEY
+        sync: false   # PKCS#8 PEM: openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048
       - key: DATABASE_URL
         sync: false   # jdbc:postgresql://<host>:5432/<db> built from the database below
       - key: DATABASE_USER

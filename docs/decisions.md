@@ -40,7 +40,7 @@ The first five are the open questions that most affect behaviour and tests.
 | A-24 | After the cutoff with no taker, the slot stays hidden and the vacancy closes UNFILLED at start. | Q8. |
 | A-25 | P1 absence proposals expire after 24 hours, capped at start - 20 min. | Proposal window. |
 | A-26 | Extra libraries: React Hook Form + Zod, date-fns-tz, MSW, AssertJ, ArchUnit. | Optional; replace freely. |
-| A-27 | Spring Session JDBC for server-side sessions so restarts keep users signed in. | In-memory acceptable for the demo? |
+| A-27 | ~~Spring Session JDBC for server-side sessions.~~ **Superseded 2026-12-17** by [ADR 0003](architecture/adr/0003-jwt-access-and-refresh-tokens.md): JWT access tokens (15 min) and rotating refresh tokens in an HttpOnly cookie. Pratik asked for OAuth2/JWT as a learning goal. | Closed |
 
 ## Gaps in the original spec that the build spec closes
 
@@ -59,3 +59,4 @@ The first five are the open questions that most affect behaviour and tests.
 - W1-4: A role that may never use an endpoint gets 403; a record outside the caller's ownership or clinic gets 404 (never reveal it exists).
 - W1-5: Idempotency-Key handling starts in Week 2 with holds; Week 1 writes (register, schedule publish) are protected by unique keys and If-Match instead.
 - W1-6: Spring Boot 4.1.3, Java 21, PostgreSQL 17, Node 22, React 19, MUI 9, Vite 8. See README for the full list.
+- W1-6: Sign-in is JWT based (ADR 0003). `POST /session` returns `{accessToken, tokenType, expiresIn, expiresAt, me}` and sets the `CR_REFRESH` cookie; `POST /session/refresh` rotates it; `DELETE /session` revokes the session. API calls send `Authorization: Bearer`. CSRF applies only to the two cookie endpoints. Public keys at `GET /.well-known/jwks.json`. Set `JWT_PRIVATE_KEY` (PKCS#8 PEM) in production.

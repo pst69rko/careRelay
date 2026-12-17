@@ -1,28 +1,29 @@
 package com.carerelay.identity;
 
+import com.carerelay.common.error.ApiError;
+import com.carerelay.common.error.ApiException;
 import com.carerelay.common.security.Actor;
+import com.carerelay.common.security.ActorAuthentication;
 import com.carerelay.common.security.CurrentActor;
+import com.carerelay.common.security.SecurityProperties;
 import com.carerelay.common.time.ClinicTime;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
+import com.carerelay.common.web.TraceIdFilter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,22 +32,32 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * Registration, sign-in, token refresh and sign-out.
+ *
+ * <p>The access token goes back in the JSON body; the SPA keeps it in memory only (never localStorage, where any
+ * injected script could read it). The refresh token goes in an HttpOnly, SameSite=Strict cookie scoped to
+ * {@value SecurityProperties#REFRESH_COOKIE_PATH}, so scripts cannot read it and the browser sends it to
+ * nothing but these endpoints.
+ */
 @RestController
 @RequestMapping("/api/v1")
 public class SessionController {
+    private final SignInService signIn;
     private final AccountService accounts;
     private final ClinicLookup clinics;
-    private final SecurityContextRepository contextRepository;
     private final ClinicTime time;
     private final JdbcClient jdbc;
+    private final SecurityProperties props;
 
-    public SessionController(AccountService accounts, ClinicLookup clinics, SecurityContextRepository repo,
-                             ClinicTime time, JdbcClient jdbc) {
+    public SessionController(SignInService signIn, AccountService accounts, ClinicLookup clinics, ClinicTime time,
+                             JdbcClient jdbc, SecurityProperties props) {
+        this.signIn = signIn;
         this.accounts = accounts;
         this.clinics = clinics;
-        this.contextRepository = repo;
         this.time = time;
         this.jdbc = jdbc;
+        this.props = props;
     }
 
     public record RegisterRequest(
@@ -60,6 +71,10 @@ public class SessionController {
     public record MeResponse(UUID userId, String role, UUID clinicId, String clinicName, String login,
                              Map<String, Object> profile, OffsetDateTime serverNow) {}
 
+    /** OAuth2-style token response (RFC 6749 section 5.1 field names) plus the signed-in user. */
+    public record TokenResponse(String accessToken, String tokenType, long expiresIn, OffsetDateTime expiresAt,
+                                MeResponse me) {}
+
     /** F01: patient self-registration. Unknown fields such as "role" are ignored. */
     @PostMapping("/patients")
     @ResponseStatus(HttpStatus.CREATED)
@@ -69,40 +84,40 @@ public class SessionController {
         return Map.of("patientId", r.patientId(), "alias", r.alias(), "role", "PATIENT");
     }
 
-    /** F02: sign in. The session id is rotated so a pre-login session cannot be fixed by an attacker. */
+    /** F02: sign in with alias and password. Starts a new session (one per device). */
     @PostMapping("/session")
-    public MeResponse login(@Valid @RequestBody LoginRequest body, HttpServletRequest request,
-                            HttpServletResponse response) {
+    public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest body) {
         UUID clinicId = clinics.resolve(body.clinicId());
-        Actor actor = accounts.authenticate(clinicId, body.login(), body.password());
-        HttpSession existing = request.getSession(false);
-        if (existing != null) {
-            request.changeSessionId();
-        } else {
-            request.getSession(true);
-        }
-        var auth = UsernamePasswordAuthenticationToken.authenticated(actor, null,
-                List.of(new SimpleGrantedAuthority("ROLE_" + actor.role().name())));
-        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
-        ctx.setAuthentication(auth);
-        SecurityContextHolder.setContext(ctx);
-        contextRepository.saveContext(ctx, request, response);
-        return me(actor);
+        return tokens(signIn.signIn(clinicId, body.login(), body.password()));
     }
 
-    @DeleteMapping("/session")
-    public ResponseEntity<Void> logout(HttpServletRequest request) {
-        HttpSession session = request.getSession(false);
-        if (session != null) {
-            session.invalidate();
+    /** Swaps the refresh cookie for a new access token and a new refresh cookie (rotation). */
+    @PostMapping("/session/refresh")
+    public ResponseEntity<?> refresh(
+            @CookieValue(name = SecurityProperties.REFRESH_COOKIE, required = false) String refreshToken) {
+        try {
+            return tokens(signIn.refresh(refreshToken));
+        } catch (ApiException e) {
+            // a failed refresh leaves a dead cookie behind: clear it so the browser stops sending it
+            return ResponseEntity.status(e.status())
+                    .header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO).toString())
+                    .body(new ApiError(e.code().name(), e.getMessage(), TraceIdFilter.currentTraceId(),
+                            null, null, null));
         }
-        SecurityContextHolder.clearContext();
-        return ResponseEntity.noContent().build();
+    }
+
+    /** Signs out this device: the session is revoked, so its access tokens stop working at once. */
+    @DeleteMapping("/session")
+    public ResponseEntity<Void> logout(Authentication auth) {
+        if (auth instanceof ActorAuthentication a) signIn.signOut(a.sessionId());
+        return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO).toString())
+                .build();
     }
 
     /**
-     * Makes sure the XSRF-TOKEN cookie is set. Browser writes copy that cookie's value into the X-XSRF-TOKEN
-     * header (the masked request-attribute value would not match the SPA handler).
+     * Makes sure the XSRF-TOKEN cookie is set. Sign-in and refresh copy that cookie's value into the
+     * X-XSRF-TOKEN header (double-submit cookie), because they are the two calls the browser authenticates
+     * with a cookie.
      */
     @GetMapping("/session/csrf")
     public Map<String, String> csrf(CsrfToken token) {
@@ -113,6 +128,27 @@ public class SessionController {
     @GetMapping("/me")
     public MeResponse me() {
         return me(CurrentActor.require());
+    }
+
+    private ResponseEntity<TokenResponse> tokens(SignInService.TokenPair p) {
+        long expiresIn = Duration.between(time.now(), p.accessExpiresAt()).toSeconds();
+        TokenResponse body = new TokenResponse(p.accessToken(), "Bearer", expiresIn, time.local(p.accessExpiresAt()),
+                me(p.actor()));
+        Duration cookieAge = Duration.between(time.now(), p.refreshExpiresAt());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshCookie(p.refreshToken(), cookieAge).toString())
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(body);
+    }
+
+    private ResponseCookie refreshCookie(String value, Duration maxAge) {
+        return ResponseCookie.from(SecurityProperties.REFRESH_COOKIE, value)
+                .httpOnly(true)
+                .secure(props.cookieSecure())
+                .sameSite("Strict")
+                .path(SecurityProperties.REFRESH_COOKIE_PATH)
+                .maxAge(maxAge)
+                .build();
     }
 
     private MeResponse me(Actor a) {

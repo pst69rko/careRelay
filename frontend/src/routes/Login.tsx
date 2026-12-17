@@ -5,7 +5,7 @@ import { Alert, Box, Button, Link, Paper, Stack, TextField, Typography } from '@
 import { Link as RouterLink, Navigate, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, ApiError } from '../api/client';
+import { api, ApiError, type TokenResponse } from '../api/client';
 import type { Me } from '../api/types';
 import { homeFor, useMe } from '../auth/useMe';
 
@@ -27,7 +27,7 @@ export function Login() {
   const onSubmit = handleSubmit(async (values) => {
     setError(null);
     try {
-      const signedIn = await api<Me>('/session', { method: 'POST', json: values });
+      const { me: signedIn } = await api<TokenResponse<Me>>('/session', { method: 'POST', json: values });
       qc.setQueryData(['me'], signedIn);
       navigate(homeFor(signedIn.role), { replace: true });
     } catch (e) {

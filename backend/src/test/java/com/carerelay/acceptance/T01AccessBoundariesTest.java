@@ -12,7 +12,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.carerelay.support.Fixtures;
 import com.carerelay.support.IntegrationTest;
-import jakarta.servlet.http.Cookie;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,13 +63,13 @@ class T01AccessBoundariesTest extends IntegrationTest {
     @Test
     void patientCannotSeeAnotherPatientsVisit() throws Exception {
         String before = visitSnapshot();
-        Cookie s1 = login(a.id(), "P001");
+        Auth s1 = login(a.id(), "P001");
 
-        mvc.perform(get("/api/v1/appointments/{id}", p2Visit).cookie(s1))
+        mvc.perform(get("/api/v1/appointments/{id}", p2Visit).with(s1))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
         // asking for P2's list with P2's id still returns only the caller's own visits
-        mvc.perform(get("/api/v1/appointments").param("patientId", p2.profileId().toString()).cookie(s1))
+        mvc.perform(get("/api/v1/appointments").param("patientId", p2.profileId().toString()).with(s1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
         // writes on another patient's visit change nothing (no write endpoint exists yet in Week 1)
@@ -80,39 +79,39 @@ class T01AccessBoundariesTest extends IntegrationTest {
         assertThat(visitSnapshot()).isEqualTo(before);
 
         // the owner sees it
-        Cookie s2 = login(a.id(), "P002");
-        mvc.perform(get("/api/v1/appointments/{id}", p2Visit).cookie(s2))
+        Auth s2 = login(a.id(), "P002");
+        mvc.perform(get("/api/v1/appointments/{id}", p2Visit).with(s2))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("BOOKED"))
                 .andExpect(jsonPath("$.startAt").value("2027-06-14T09:00:00+05:30"));
-        mvc.perform(get("/api/v1/appointments").cookie(s2)).andExpect(jsonPath("$", hasSize(1)));
+        mvc.perform(get("/api/v1/appointments").with(s2)).andExpect(jsonPath("$", hasSize(1)));
     }
 
     @Test
     void patientCannotUseStaffOrDoctorRoutes() throws Exception {
-        Cookie s1 = login(a.id(), "P001");
+        Auth s1 = login(a.id(), "P001");
         mvc.perform(as(s1, put("/api/v1/doctors/{id}/schedule", rao.profileId())).header("If-Match", "0")
                         .contentType(MediaType.APPLICATION_JSON).content(SCHEDULE))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/doctors/{id}/schedule", rao.profileId()).cookie(s1)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/doctors/{id}/schedule", rao.profileId()).with(s1)).andExpect(status().isForbidden());
         mvc.perform(as(s1, post("/api/v1/specialties")).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"Cardiology\"}")).andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/admin/patients").param("q", "P").cookie(s1)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/patients").param("q", "P").with(s1)).andExpect(status().isForbidden());
         assertThat(jdbc.sql("SELECT count(*) FROM schedule_rule WHERE doctor_id = ?").param(rao.profileId())
                 .query(Long.class).single()).isZero();
     }
 
     @Test
     void doctorCannotChangeAColleaguesScheduleOrSeeTheirVisits() throws Exception {
-        Cookie sRao = login(a.id(), "rao");
+        Auth sRao = login(a.id(), "rao");
         mvc.perform(as(sRao, put("/api/v1/doctors/{id}/schedule", iyer.profileId())).header("If-Match", "0")
                         .contentType(MediaType.APPLICATION_JSON).content(SCHEDULE))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/doctors/{id}/schedule", iyer.profileId()).cookie(sRao)).andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/doctors/{id}/slots", iyer.profileId()).param("date", "2027-06-14").cookie(sRao))
+        mvc.perform(get("/api/v1/doctors/{id}/schedule", iyer.profileId()).with(sRao)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/doctors/{id}/slots", iyer.profileId()).param("date", "2027-06-14").with(sRao))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/appointments/{id}", p2Visit).cookie(sRao)).andExpect(status().isNotFound());
-        mvc.perform(get("/api/v1/slots").cookie(sRao)).andExpect(status().isForbidden()); // roster only
+        mvc.perform(get("/api/v1/appointments/{id}", p2Visit).with(sRao)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/slots").with(sRao)).andExpect(status().isForbidden()); // roster only
         assertThat(jdbc.sql("SELECT schedule_version FROM doctor WHERE id = ?").param(iyer.profileId())
                 .query(Integer.class).single()).isZero();
 
@@ -124,23 +123,23 @@ class T01AccessBoundariesTest extends IntegrationTest {
 
     @Test
     void nothingLeaksAcrossWorkspaces() throws Exception {
-        Cookie adminB = login(b.id(), "reception");
-        Cookie patientB = login(b.id(), "P001");
+        Auth adminB = login(b.id(), "reception");
+        Auth patientB = login(b.id(), "P001");
 
-        mvc.perform(get("/api/v1/appointments/{id}", p2Visit).cookie(adminB)).andExpect(status().isNotFound());
-        mvc.perform(get("/api/v1/appointments").param("patientId", p2.profileId().toString()).cookie(adminB))
+        mvc.perform(get("/api/v1/appointments/{id}", p2Visit).with(adminB)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/appointments").param("patientId", p2.profileId().toString()).with(adminB))
                 .andExpect(jsonPath("$", hasSize(0)));
-        mvc.perform(get("/api/v1/doctors/{id}", rao.profileId()).cookie(adminB)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/doctors/{id}", rao.profileId()).with(adminB)).andExpect(status().isNotFound());
         mvc.perform(as(adminB, put("/api/v1/doctors/{id}/schedule", rao.profileId())).header("If-Match", "0")
                         .contentType(MediaType.APPLICATION_JSON).content(SCHEDULE))
                 .andExpect(status().isNotFound());
         mvc.perform(as(adminB, patch("/api/v1/doctors/{id}", rao.profileId()))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":\"Changed\"}"))
                 .andExpect(status().isNotFound());
-        mvc.perform(get("/api/v1/doctors").cookie(adminB)).andExpect(jsonPath("$", hasSize(0)));
-        mvc.perform(get("/api/v1/admin/patients").param("q", "P00").cookie(adminB))
+        mvc.perform(get("/api/v1/doctors").with(adminB)).andExpect(jsonPath("$", hasSize(0)));
+        mvc.perform(get("/api/v1/admin/patients").param("q", "P00").with(adminB))
                 .andExpect(jsonPath("$", hasSize(1))); // only workspace B's own P001
-        mvc.perform(get("/api/v1/slots").param("doctorId", iyer.profileId().toString()).cookie(patientB))
+        mvc.perform(get("/api/v1/slots").param("doctorId", iyer.profileId().toString()).with(patientB))
                 .andExpect(jsonPath("$.items", hasSize(0)));
 
         assertThat(jdbc.sql("SELECT display_name FROM doctor WHERE id = ?").param(rao.profileId())
@@ -151,7 +150,7 @@ class T01AccessBoundariesTest extends IntegrationTest {
 
     @Test
     void staffActionRecordsTheStaffIdentity() throws Exception {
-        Cookie admin = login(a.id(), "reception");
+        Auth admin = login(a.id(), "reception");
         mvc.perform(as(admin, put("/api/v1/doctors/{id}/schedule", iyer.profileId())).header("If-Match", "0")
                         .contentType(MediaType.APPLICATION_JSON).content(SCHEDULE))
                 .andExpect(status().isOk());
@@ -178,20 +177,31 @@ class T01AccessBoundariesTest extends IntegrationTest {
     }
 
     @Test
-    void sessionsAndCsrfAreRequired() throws Exception {
+    void aValidAccessTokenIsRequiredAndLogoutEndsIt() throws Exception {
         mvc.perform(get("/api/v1/me")).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-        Cookie s1 = login(a.id(), "P001");
-        mvc.perform(get("/api/v1/me").cookie(s1)).andExpect(status().isOk())
+        Auth s1 = login(a.id(), "P001");
+        mvc.perform(get("/api/v1/me").with(s1)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("PATIENT"))
                 .andExpect(jsonPath("$.profile.alias").value("P001"));
-        // a browser write without the CSRF token is refused
-        mvc.perform(post("/api/v1/doctors/{id}/schedule/preview", rao.profileId()).cookie(s1)
-                .contentType(MediaType.APPLICATION_JSON).content(SCHEDULE)).andExpect(status().isForbidden());
-        // logging out ends the session
+        // a token whose payload was edited (role changed to ADMIN) fails the signature check
+        mvc.perform(get("/api/v1/admin/patients").param("q", "P").with(new Auth(forgeAdmin(s1.accessToken()), null)))
+                .andExpect(status().isUnauthorized());
+        // logging out revokes the session: the same access token stops working at once
         mvc.perform(as(s1, org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/session")))
                 .andExpect(status().isNoContent());
-        mvc.perform(get("/api/v1/me").cookie(s1)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/me").with(s1)).andExpect(status().isUnauthorized());
+    }
+
+    /** Swaps the payload of a real token for one that claims the ADMIN role, keeping the old signature. */
+    static String forgeAdmin(String jwt) {
+        String[] parts = jwt.split("\\.");
+        java.util.Base64.Decoder dec = java.util.Base64.getUrlDecoder();
+        String payload = new String(dec.decode(parts[1]), java.nio.charset.StandardCharsets.UTF_8)
+                .replace("\"role\":\"PATIENT\"", "\"role\":\"ADMIN\"");
+        String forged = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return parts[0] + "." + forged + "." + parts[2];
     }
 
     @Test
