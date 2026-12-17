@@ -11,7 +11,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.carerelay.availability.SlotGenerationJob;
 import com.carerelay.support.Fixtures;
 import com.carerelay.support.IntegrationTest;
-import jakarta.servlet.http.Cookie;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -33,7 +32,7 @@ class T02ScheduleAndSearchTest extends IntegrationTest {
     Fixtures.Account admin;
     Fixtures.Account doctor;
     Fixtures.Account patient;
-    Cookie adminSession;
+    Auth adminSession;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -136,9 +135,9 @@ class T02ScheduleAndSearchTest extends IntegrationTest {
         publish(night.profileId(), 0, """
             {"rules":[{"weekday":1,"localStart":"00:00","localEnd":"01:00","effectiveFrom":"%s","effectiveTo":"%s",
               "durationMinutes":30}]}""".formatted(MONDAY, MONDAY), 200);
-        Cookie p = login(clinic.id(), "P001");
+        Auth p = login(clinic.id(), "P001");
 
-        mvc.perform(get("/api/v1/slots").param("date", MONDAY).cookie(p))
+        mvc.perform(get("/api/v1/slots").param("date", MONDAY).with(p))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(7)))
                 .andExpect(jsonPath("$.items[0].startAt").value("2027-06-14T00:00:00+05:30"))
@@ -149,27 +148,29 @@ class T02ScheduleAndSearchTest extends IntegrationTest {
                 .andExpect(jsonPath("$.serverNow", endsWith("+05:30")));
 
         // the UTC date of the night slots (13 June) is an empty IST day: empty is a success
-        mvc.perform(get("/api/v1/slots").param("date", "2027-06-13").cookie(p))
+        mvc.perform(get("/api/v1/slots").param("date", "2027-06-13").with(p))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(0)));
 
-        mvc.perform(get("/api/v1/slots").param("date", MONDAY).param("doctorId", doctor.profileId().toString()).cookie(p))
+        mvc.perform(get("/api/v1/slots").param("date", MONDAY).param("doctorId", doctor.profileId().toString()).with(p))
                 .andExpect(jsonPath("$.items", hasSize(5)));
 
         // booked times are not offered
         UUID slot930 = jdbc.sql("SELECT id FROM slot WHERE doctor_id = ? AND start_at = ?")
                 .params(doctor.profileId(), java.sql.Timestamp.from(ist(2027, 6, 14, 9, 30))).query(UUID.class).single();
         fx.book(clinic, slot930, fx.patient(clinic, "P002"));
-        mvc.perform(get("/api/v1/slots").param("date", MONDAY).param("doctorId", doctor.profileId().toString()).cookie(p))
+        mvc.perform(get("/api/v1/slots").param("date", MONDAY).param("doctorId", doctor.profileId().toString()).with(p))
                 .andExpect(jsonPath("$.items", hasSize(4)));
 
         // 20-minute cutoff: at 08:45 the 09:00 start is too close; at 08:39 it is still offered
         clock.set(ist(2027, 6, 14, 8, 45));
-        mvc.perform(get("/api/v1/slots").param("date", MONDAY).param("doctorId", doctor.profileId().toString()).cookie(p))
+        p = login(clinic.id(), "P001"); // access tokens last 15 minutes
+        mvc.perform(get("/api/v1/slots").param("date", MONDAY).param("doctorId", doctor.profileId().toString()).with(p))
                 .andExpect(jsonPath("$.items", hasSize(3)))
                 .andExpect(jsonPath("$.items[0].startAt").value("2027-06-14T10:30:00+05:30"));
         clock.set(ist(2027, 6, 14, 8, 39));
-        mvc.perform(get("/api/v1/slots").param("date", MONDAY).param("doctorId", doctor.profileId().toString()).cookie(p))
+        p = login(clinic.id(), "P001"); // access tokens last 15 minutes
+        mvc.perform(get("/api/v1/slots").param("date", MONDAY).param("doctorId", doctor.profileId().toString()).with(p))
                 .andExpect(jsonPath("$.items[0].startAt").value("2027-06-14T09:00:00+05:30"));
     }
 
@@ -184,12 +185,12 @@ class T02ScheduleAndSearchTest extends IntegrationTest {
                     .formatted(d));
         }
         publish(doctor.profileId(), 0, "{\"rules\":[" + rules + "]}", 200);
-        Cookie p = login(clinic.id(), "P001");
-        String body = mvc.perform(get("/api/v1/slots").cookie(p)).andExpect(jsonPath("$.items", hasSize(50)))
+        Auth p = login(clinic.id(), "P001");
+        String body = mvc.perform(get("/api/v1/slots").with(p)).andExpect(jsonPath("$.items", hasSize(50)))
                 .andReturn().getResponse().getContentAsString();
         String cursor = com.jayway.jsonpath.JsonPath.read(body, "$.nextCursor");
         String last = com.jayway.jsonpath.JsonPath.read(body, "$.items[49].startAt");
-        String next = mvc.perform(get("/api/v1/slots").param("cursor", cursor).cookie(p))
+        String next = mvc.perform(get("/api/v1/slots").param("cursor", cursor).with(p))
                 .andExpect(jsonPath("$.items", hasSize(50))).andReturn().getResponse().getContentAsString();
         String firstOfNext = com.jayway.jsonpath.JsonPath.read(next, "$.items[0].startAt");
         assertThat(java.time.OffsetDateTime.parse(firstOfNext)).isAfter(java.time.OffsetDateTime.parse(last));
@@ -198,12 +199,12 @@ class T02ScheduleAndSearchTest extends IntegrationTest {
     @Test
     void generatedScheduleIsVisibleToTheDoctor() throws Exception {
         publish(doctor.profileId(), 0, mondaySchedule(30), 200);
-        Cookie d = login(clinic.id(), "rao");
-        mvc.perform(get("/api/v1/doctors/{id}/slots", doctor.profileId()).param("date", MONDAY).cookie(d))
+        Auth d = login(clinic.id(), "rao");
+        mvc.perform(get("/api/v1/doctors/{id}/slots", doctor.profileId()).param("date", MONDAY).with(d))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(5)))
                 .andExpect(jsonPath("$.items[0].status").value("AVAILABLE"));
-        mvc.perform(get("/api/v1/doctors/{id}/schedule", doctor.profileId()).cookie(d))
+        mvc.perform(get("/api/v1/doctors/{id}/schedule", doctor.profileId()).with(d))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scheduleVersion").value(1))
                 .andExpect(jsonPath("$.rules[0].breaks[0].localStart").value("10:00:00"));

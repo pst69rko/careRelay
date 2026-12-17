@@ -4,11 +4,13 @@ Clinic appointment booking with cancellation recovery. A portfolio build for one
 (Asia/Kolkata), with patient, doctor and reception (admin) roles. All data is made up.
 
 The build follows the *CareRelay 2.0 Complete Build Spec*. Open decisions and assumptions are in
-[docs/decisions.md](docs/decisions.md).
+[docs/decisions.md](docs/decisions.md). The engineering design (HLD, LLD, security, design patterns,
+concepts and ADRs, with Mermaid diagrams) is in [docs/architecture](docs/architecture/README.md).
 
 ## What works so far (Week 1)
 
-- Sign-in with server-side sessions, CSRF protection, a 5-try login lock, and three roles.
+- Stateless sign-in with Spring Security's OAuth2 resource server: RS256 JWT access tokens (15 minutes), rotating
+  refresh tokens in an HttpOnly cookie with reuse detection, a 5-try login lock, and three roles.
 - Patient self-registration (the role is always PATIENT).
 - Specialties, locations and doctor profiles, scoped to one clinic (workspace).
 - The full PostgreSQL schema (Flyway `V1__baseline.sql`), including the constraints that stop a doctor or a
@@ -30,7 +32,7 @@ Next: holds, booking, moving and cancelling (Week 2), then the waiting list and 
 | Part | Version |
 |---|---|
 | Java | 21 (LTS) |
-| Spring Boot | 4.1.3 (Spring Security 7, Spring Session JDBC, Flyway, springdoc 3.3) |
+| Spring Boot | 4.1.3 (Spring Security 7 OAuth2 resource server, Spring Modulith 2.1, Flyway, springdoc 3.3) |
 | PostgreSQL | 17 (Docker image `postgres:17-alpine`) |
 | Node | 22 (see `frontend/.nvmrc`) |
 | Frontend | React 19, TypeScript 7, Vite 8, MUI 9, TanStack Query 5, React Router 8, Zod 4 |
@@ -120,10 +122,12 @@ npm test
 
 | Test | What it proves |
 |---|---|
-| `T01AccessBoundariesTest` | A patient cannot see another patient's visit; nothing leaks across workspaces; a doctor cannot read or change a colleague's schedule; staff actions record the staff identity; registration never accepts a role; sessions, CSRF and login lock work. The staff-assisted *booking* part of T01 comes with holds in Week 2. |
+| `T01AccessBoundariesTest` | A patient cannot see another patient's visit; nothing leaks across workspaces; a doctor cannot read or change a colleague's schedule; staff actions record the staff identity; registration never accepts a role; a forged or revoked token is refused; login lock works. The staff-assisted *booking* part of T01 comes with holds in Week 2. |
 | `T02ScheduleAndSearchTest` | The spec's 3-hour example gives five slots, and publishing twice still gives five. Changing to 60-minute visits over a booked 09:30 is refused and the booking stays. Stale versions get 412. Search respects IST day boundaries, the 20-minute cutoff, booked times and paging. |
 | `SlotGeneratorTest` | Splitting, dropped partial intervals, breaks, closures, effective dates, rule validation, idempotence. |
+| `TokenLifecycleTest` | Token claims and 15-minute expiry, refresh rotation, reuse detection revoking the session, the two-tab race, logout, CSRF on refresh, disabled accounts, and the public JWK set. |
 | `ArchitectureTest` | Module boundaries (ArchUnit). |
+| `ModularityTest` | Spring Modulith: no cycles or internal access between modules; writes module diagrams to `target/spring-modulith-docs`. |
 | Frontend (Vitest) | IST formatting and grouping; Find screen results, empty state, error retry and sign-in redirect. |
 
 ## Run everything in Docker (optional)
@@ -141,7 +145,7 @@ This builds the React app into the Spring Boot jar (see `infra/Dockerfile`) and 
 backend/    Spring Boot service (Maven Wrapper). Flyway migrations in src/main/resources/db/migration
 frontend/   React + TypeScript + Vite app
 infra/      compose.yaml (PostgreSQL), Dockerfile (one image), render.yaml (deployment blueprint, not deployed)
-docs/       decisions.md (assumptions A-01..A-27), screenshots
+docs/       architecture/ (HLD, LLD, security, patterns, ADRs), decisions.md (A-01..A-27), screenshots
 .github/    CI: backend tests on PostgreSQL, frontend type check, tests and build, Docker image build
 ```
 

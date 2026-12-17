@@ -13,6 +13,7 @@ export const DOCTORS = [
 
 export const server = setupServer(
   http.get('/api/v1/me', () => HttpResponse.json(ME)),
+  http.get('/api/v1/session/csrf', () => HttpResponse.json({ cookieName: 'XSRF-TOKEN', headerName: 'X-XSRF-TOKEN' })),
   http.get('/api/v1/specialties', () => HttpResponse.json(SPECIALTIES)),
   http.get('/api/v1/doctors', () => HttpResponse.json(DOCTORS)),
 );

@@ -5,7 +5,7 @@ import { Alert, Button, Link, Stack, TextField, Typography } from '@mui/material
 import { Link as RouterLink, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, ApiError } from '../api/client';
+import { api, ApiError, type TokenResponse } from '../api/client';
 import type { Me } from '../api/types';
 import { AuthShell } from './Login';
 
@@ -31,7 +31,7 @@ export function Register() {
     setError(null);
     try {
       await api('/patients', { method: 'POST', json: { alias, password } });
-      const me = await api<Me>('/session', { method: 'POST', json: { login: alias, password } });
+      const { me } = await api<TokenResponse<Me>>('/session', { method: 'POST', json: { login: alias, password } });
       qc.setQueryData(['me'], me);
       navigate('/find', { replace: true });
     } catch (e) {

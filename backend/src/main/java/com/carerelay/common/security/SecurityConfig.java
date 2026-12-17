@@ -12,16 +12,30 @@ import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
-import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Server-side session (Spring Session JDBC), CSRF cookie-to-header for the SPA, JSON 401/403 bodies.
- * Role checks live on controllers (@PreAuthorize); ownership checks live in services and return 404.
+ * Stateless OAuth2 resource server.
+ *
+ * <ul>
+ *   <li>Every API call carries {@code Authorization: Bearer <JWT>}. The BearerTokenAuthenticationFilter verifies
+ *       it through the {@link org.springframework.security.oauth2.jwt.JwtDecoder} and turns it into an
+ *       {@link ActorAuthentication}. No HTTP session is created or read.</li>
+ *   <li>Coarse rules (who may reach a URL at all) live here; role rules live on controllers with
+ *       {@code @PreAuthorize}; ownership checks live in services and return 404 (W1-4).</li>
+ *   <li>CSRF: a bearer token is never sent by the browser on its own, so bearer calls need no CSRF token. The
+ *       refresh token is a cookie, so the endpoints that read it (sign-in and refresh) keep the double-submit
+ *       cookie check.</li>
+ * </ul>
  */
 @Configuration
 @EnableMethodSecurity
@@ -33,32 +47,39 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityContextRepository securityContextRepository() {
-        return new HttpSessionSecurityContextRepository();
-    }
+    public SecurityFilterChain filterChain(HttpSecurity http, JsonMapper json) throws Exception {
+        PathPatternRequestMatcher.Builder path = PathPatternRequestMatcher.withDefaults();
+        RequestMatcher cookieEndpoints = new OrRequestMatcher(
+                path.matcher(HttpMethod.POST, "/api/v1/session"),
+                path.matcher(HttpMethod.POST, "/api/v1/session/refresh"));
 
-    @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http, SecurityContextRepository repo, JsonMapper json)
-            throws Exception {
+        AuthenticationEntryPoint unauthenticated = (req, res, ex) -> {
+            res.setHeader("WWW-Authenticate", "Bearer");
+            write(res, json, HttpServletResponse.SC_UNAUTHORIZED, ErrorCode.UNAUTHENTICATED, "Please sign in.");
+        };
+        AccessDeniedHandler forbidden = (req, res, ex) -> write(res, json, HttpServletResponse.SC_FORBIDDEN,
+                ErrorCode.FORBIDDEN, "You do not have access to this action.");
+
         http
-            .csrf(csrf -> csrf.spa())
-            .securityContext(sc -> sc.securityContextRepository(repo))
+            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .csrf(csrf -> csrf.spa().requireCsrfProtectionMatcher(cookieEndpoints))
             .authorizeHttpRequests(a -> a
-                .requestMatchers(HttpMethod.POST, "/api/v1/patients", "/api/v1/session").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/v1/session/csrf").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/patients", "/api/v1/session", "/api/v1/session/refresh")
+                    .permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/session/csrf", "/.well-known/jwks.json").permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                 .requestMatchers("/api/**", "/actuator/**").authenticated()
                 .anyRequest().permitAll())
-            .exceptionHandling(e -> e
-                .authenticationEntryPoint((req, res, ex) ->
-                    write(res, json, HttpServletResponse.SC_UNAUTHORIZED, ErrorCode.UNAUTHENTICATED, "Please sign in."))
-                .accessDeniedHandler((req, res, ex) ->
-                    write(res, json, HttpServletResponse.SC_FORBIDDEN, ErrorCode.FORBIDDEN,
-                        "You do not have access to this action, or your session form token is missing.")))
+            .oauth2ResourceServer(rs -> rs
+                .jwt(jwt -> jwt.jwtAuthenticationConverter(new ActorJwtConverter()))
+                .authenticationEntryPoint(unauthenticated)
+                .accessDeniedHandler(forbidden))
+            .exceptionHandling(e -> e.authenticationEntryPoint(unauthenticated).accessDeniedHandler(forbidden))
             .formLogin(AbstractHttpConfigurer::disable)
             .httpBasic(AbstractHttpConfigurer::disable)
-            .logout(AbstractHttpConfigurer::disable);
+            .logout(AbstractHttpConfigurer::disable)
+            .requestCache(AbstractHttpConfigurer::disable);
         return http.build();
     }
 

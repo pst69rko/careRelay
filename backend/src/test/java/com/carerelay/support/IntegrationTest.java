@@ -20,14 +20,17 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import com.jayway.jsonpath.JsonPath;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * Base for integration tests: real PostgreSQL 17 in Testcontainers with the real Flyway migrations, a settable
- * clock (fixed at 10:00 IST on Thursday 10 June 2027, spec section 19) and MockMvc with real sessions.
+ * clock (fixed at 10:00 IST on Thursday 10 June 2027, spec section 19) and MockMvc that signs in through the real token endpoint.
  * Each test builds its own clinic (workspace), so tests never see each other's data.
  */
 @SpringBootTest(properties = {"carerelay.generator-cron=-", "spring.main.lazy-initialization=false"})
@@ -74,8 +77,20 @@ public abstract class IntegrationTest {
         return LocalDateTime.of(y, m, d, h, min).atZone(IST).toInstant();
     }
 
-    /** Signs in through the real endpoint and returns the session cookie. */
-    protected Cookie login(UUID clinicId, String login) throws Exception {
+    /**
+     * The result of a real sign-in: the JWT access token and the refresh cookie. Used as a request
+     * post-processor, it adds {@code Authorization: Bearer <token>} like the SPA does.
+     */
+    public record Auth(String accessToken, Cookie refreshCookie) implements RequestPostProcessor {
+        @Override
+        public MockHttpServletRequest postProcessRequest(MockHttpServletRequest request) {
+            request.addHeader("Authorization", "Bearer " + accessToken);
+            return request;
+        }
+    }
+
+    /** Signs in through the real endpoint and returns the tokens. */
+    protected Auth login(UUID clinicId, String login) throws Exception {
         MvcResult r = mvc.perform(post("/api/v1/session").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"login\":\"%s\",\"password\":\"%s\",\"clinicId\":\"%s\"}"
                                 .formatted(login, Fixtures.PASSWORD, clinicId)))
@@ -84,13 +99,18 @@ public abstract class IntegrationTest {
             throw new AssertionError("login failed: " + r.getResponse().getStatus() + " "
                     + r.getResponse().getContentAsString());
         }
-        Cookie c = r.getResponse().getCookie("SESSION");
-        if (c == null) throw new AssertionError("no SESSION cookie");
-        return c;
+        return auth(r);
     }
 
-    /** Adds the session cookie and a valid CSRF token, as the browser would. */
-    protected static MockHttpServletRequestBuilder as(Cookie session, MockHttpServletRequestBuilder b) {
-        return b.cookie(session).with(csrf());
+    protected static Auth auth(MvcResult r) throws Exception {
+        String token = JsonPath.read(r.getResponse().getContentAsString(), "$.accessToken");
+        Cookie refresh = r.getResponse().getCookie("CR_REFRESH");
+        if (token == null || refresh == null) throw new AssertionError("no access token or refresh cookie");
+        return new Auth(token, refresh);
+    }
+
+    /** Adds the bearer token, as the browser would. */
+    protected static MockHttpServletRequestBuilder as(Auth auth, MockHttpServletRequestBuilder b) {
+        return b.with(auth);
     }
 }

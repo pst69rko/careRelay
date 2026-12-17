@@ -113,7 +113,7 @@ public class AccountService {
                 FROM user_account u
                 LEFT JOIN patient p ON p.user_id = u.id
                 LEFT JOIN doctor d ON d.user_id = u.id
-                WHERE u.id = ?""")
+                WHERE u.id = ? AND u.enabled""")
                 .param(userId)
                 .query((rs, n) -> new Actor(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         Role.valueOf(rs.getString(3)), rs.getString(4), rs.getObject(5, UUID.class),
