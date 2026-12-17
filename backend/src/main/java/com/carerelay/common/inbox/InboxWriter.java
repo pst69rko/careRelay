@@ -12,18 +12,21 @@ import org.springframework.stereotype.Component;
 @Component
 public class InboxWriter {
     private final JdbcClient jdbc;
+    private final java.time.Clock clock;
 
-    public InboxWriter(JdbcClient jdbc) {
+    public InboxWriter(JdbcClient jdbc, java.time.Clock clock) {
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     public record Message(String kind, String title, String body, String linkPath) {}
 
     public boolean write(UUID clinicId, UUID recipientUserId, String eventKey, Message m) {
         return jdbc.sql("""
-                INSERT INTO inbox_item (clinic_id, recipient_id, event_key, kind, title, body, link_path)
-                VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (recipient_id, event_key) DO NOTHING""")
-                .params(clinicId, recipientUserId, eventKey, m.kind(), m.title(), m.body(), m.linkPath())
+                INSERT INTO inbox_item (clinic_id, recipient_id, event_key, kind, title, body, link_path, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (recipient_id, event_key) DO NOTHING""")
+                .params(clinicId, recipientUserId, eventKey, m.kind(), m.title(), m.body(), m.linkPath(),
+                        java.sql.Timestamp.from(clock.instant()))
                 .update() == 1;
     }
 

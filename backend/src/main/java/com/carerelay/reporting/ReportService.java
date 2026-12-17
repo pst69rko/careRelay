@@ -122,9 +122,9 @@ public class ReportService {
                   AND (CAST(:doctor AS uuid) IS NULL OR s.doctor_id = :doctor) GROUP BY o.channel ORDER BY o.channel""")
                 .params(p).query((rs, i) -> new ChannelRow(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4),
                         rs.getLong(5), rs.getLong(6))).list();
-        long attempts = n("SELECT COALESCE(sum(attempts), 0) FROM call_task WHERE clinic_id = :clinic AND created_at >= :start AND created_at < :end", p);
+        long attempts = n("SELECT COALESCE(sum(attempts), 0) FROM call_task WHERE clinic_id = :clinic AND due_at >= :start AND due_at < :end", p);
         long uncovered = n("SELECT count(*) FROM call_task WHERE clinic_id = :clinic AND kind = 'OFFER_CALL' AND status = 'EXPIRED' "
-                + "AND attempts = 0 AND created_at >= :start AND created_at < :end", p);
+                + "AND attempts = 0 AND due_at >= :start AND due_at < :end", p);
         Double refill = jdbc.sql("""
                 SELECT avg(extract(epoch FROM (a.created_at - v.opened_at)) / 60.0) FROM vacancy v
                 JOIN appointment a ON a.id = v.filled_visit_id JOIN slot s ON s.id = v.slot_id
@@ -136,7 +136,7 @@ public class ReportService {
                   AND i.created_at >= :start AND i.created_at < :end""", p);
         long openCases = n("SELECT count(*) FROM disruption_case WHERE clinic_id = :clinic AND status = 'OPEN'", p);
         long openTasks = n("SELECT count(*) FROM call_task WHERE clinic_id = :clinic AND status = 'OPEN'", p);
-        long overdue = n("SELECT count(*) FROM call_task WHERE clinic_id = :clinic AND kind = 'REVIEW_OVERDUE' AND created_at >= :start AND created_at < :end", p);
+        long overdue = n("SELECT count(*) FROM call_task WHERE clinic_id = :clinic AND kind = 'REVIEW_OVERDUE' AND due_at >= :start AND due_at < :end", p);
 
         return new Report(f, t, doctorId, time.serverNow(), Ratio.of(completed, serviceable), removed,
                 Ratio.of(replaced, denominator), Ratio.of(done, denominator),

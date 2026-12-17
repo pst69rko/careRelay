@@ -33,7 +33,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * clock (fixed at 10:00 IST on Thursday 10 June 2027, spec section 19) and MockMvc that signs in through the real token endpoint.
  * Each test builds its own clinic (workspace), so tests never see each other's data.
  */
-@SpringBootTest(properties = {"carerelay.generator-cron=-", "spring.main.lazy-initialization=false"})
+@SpringBootTest(properties = {"carerelay.generator-cron=-", "spring.main.lazy-initialization=false",
+        "carerelay.workers-enabled=false"})
 @AutoConfigureMockMvc
 @Import(IntegrationTest.Config.class)
 public abstract class IntegrationTest {

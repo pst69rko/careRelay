@@ -704,9 +704,9 @@ public class BookingService {
         try {
             return jdbc.sql("""
                     INSERT INTO reservation (clinic_id, slot_id, patient_id, kind, prior_visit_id, case_id, actor_id,
-                      expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
+                      expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
                     .params(slot.clinicId(), slot.id(), patientId, kind, priorVisitId, caseId, actorId,
-                            Timestamp.from(expiresAt))
+                            Timestamp.from(expiresAt), Timestamp.from(time.now()))
                     .query(UUID.class).single();
         } catch (DataIntegrityViolationException e) {
             throw slotTaken(); // partial unique index: one live reservation per slot and per patient
@@ -724,11 +724,13 @@ public class BookingService {
             try {
                 id = jdbc.sql("""
                         INSERT INTO appointment (clinic_id, slot_id, patient_id, doctor_id, start_at, end_at, status,
-                          prior_id, reference_code, booked_by, booking_channel, source_vacancy_id, cause_code)
-                        VALUES (?, ?, ?, ?, ?, ?, 'BOOKED', ?, ?, ?, ?, ?, ?)
+                          prior_id, reference_code, booked_by, booking_channel, source_vacancy_id, cause_code,
+                          created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, 'BOOKED', ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT (clinic_id, reference_code) DO NOTHING RETURNING id""")
                         .params(slot.clinicId(), slot.id(), patientId, slot.doctorId(), Timestamp.from(slot.start()),
-                                Timestamp.from(slot.end()), priorId, ref, actorId, channel, vacancyId, cause)
+                                Timestamp.from(slot.end()), priorId, ref, actorId, channel, vacancyId, cause,
+                                Timestamp.from(time.now()), Timestamp.from(time.now()))
                         .query(UUID.class).optional();
             } catch (DataIntegrityViolationException e) {
                 // exclusion constraints are the last line of defence: one booking per slot, one patient per time

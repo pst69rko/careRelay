@@ -177,13 +177,16 @@ class BookingStore {
 
     static final String SLOT = """
             SELECT s.id, s.clinic_id, s.doctor_id, s.location_id, s.start_at, s.end_at, s.status, s.version
-            FROM slot s""";
+            FROM slot s
+            """;
     static final String RESV = """
             SELECT id, clinic_id, slot_id, patient_id, kind, prior_visit_id, case_id, actor_id, expires_at, state,
-              created_at FROM reservation""";
+              created_at FROM reservation
+            """;
     static final String VISIT = """
             SELECT id, clinic_id, slot_id, patient_id, doctor_id, start_at, end_at, status, prior_id, reference_code,
-              booking_channel, version FROM appointment""";
+              booking_channel, version FROM appointment
+            """;
 
     SlotRow slot(ResultSet rs, int n) throws SQLException {
         return new SlotRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),

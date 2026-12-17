@@ -23,10 +23,38 @@ class ArchitectureTest {
             .that().resideInAPackage("com.carerelay.common..")
             .should().dependOnClassesThat().resideInAnyPackage("com.carerelay.identity..",
                     "com.carerelay.directory..", "com.carerelay.availability..", "com.carerelay.booking..",
-                    "com.carerelay.demo..");
+                    "com.carerelay.demo..", "com.carerelay.waitlist..", "com.carerelay.disruption..",
+                    "com.carerelay.delivery..", "com.carerelay.reporting..", "com.carerelay.walkin..",
+                    "com.carerelay.live..", "com.carerelay.simulation..");
 
+    /**
+     * Only the booking module writes slots, reservations and visits (spec 11, "only the booking service converts an
+     * active hold to a visit"). Other modules call BookingService and listen to its events; they never use its
+     * lock-taking store, its command template or the visit state machine directly.
+     */
     @ArchTest
-    static final ArchRule onlyBookingTouchesAppointmentsInBooking = noClasses()
+    static final ArchRule onlyBookingUsesBookingInternals = noClasses()
             .that().resideOutsideOfPackage("com.carerelay.booking..")
-            .should().dependOnClassesThat().resideInAPackage("com.carerelay.booking..");
+            .should().dependOnClassesThat().haveFullyQualifiedName("com.carerelay.booking.BookingStore")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.carerelay.booking.BookingCommand")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.carerelay.booking.VisitState")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.carerelay.booking.VisitTransitionService");
+
+    /** The recovery engine is pure Java (ADR 0006): no Spring, no SQL, no servlet API, no clock lookups. */
+    @ArchTest
+    static final ArchRule recoveryEngineIsPure = noClasses()
+            .that().resideInAPackage("com.carerelay.waitlist.engine..")
+            .and().doNotHaveSimpleName("package-info")
+            .should().dependOnClassesThat().resideInAnyPackage("org.springframework..", "java.sql..", "jakarta..",
+                    "com.carerelay.common..");
+
+    /** Time always comes from the injected Clock, so the demo clock and tests can move it. */
+    @ArchTest
+    static final ArchRule noSystemTimeInBusinessCode = noClasses()
+            .that().resideInAPackage("com.carerelay..")
+            .and().resideOutsideOfPackage("com.carerelay.common.time..")
+            .and().doNotHaveSimpleName("Auditable") // JPA row timestamps are wall-clock by design
+            .should().callMethod(java.time.Instant.class, "now")
+            .orShould().callMethod(java.time.LocalDate.class, "now")
+            .orShould().callMethod(java.time.LocalDateTime.class, "now");
 }

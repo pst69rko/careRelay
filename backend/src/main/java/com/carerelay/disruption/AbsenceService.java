@@ -179,7 +179,7 @@ public class AbsenceService {
                   count(c.id) FILTER (WHERE c.resolution = 'MOVED'),
                   count(c.id) FILTER (WHERE c.resolution = 'CANCELLED_PROVIDER'), a.created_at
                 FROM absence a JOIN doctor d ON d.id = a.doctor_id LEFT JOIN disruption_case c ON c.absence_id = a.id
-                WHERE a.clinic_id = :clinic""" + filter + """
+                WHERE a.clinic_id = :clinic""" + filter + " " + """
                  GROUP BY a.id, d.display_name ORDER BY a.start_at DESC LIMIT 100""").param("clinic", actor.clinicId());
         if (doctor != null) stmt = stmt.param("doctor", doctor);
         return stmt.query((rs, n) -> new AbsenceView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),

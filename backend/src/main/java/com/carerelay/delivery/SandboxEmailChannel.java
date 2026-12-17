@@ -24,12 +24,15 @@ class SandboxEmailChannel implements DeliveryChannel {
 
     private final CareRelayProperties props;
     private final ObjectProvider<JavaMailSender> mail;
+    private final java.time.Clock clock;
     private final JdbcClient jdbc;
     private final List<Sent> recent = Collections.synchronizedList(new ArrayList<>());
 
     record Sent(Instant at, String to, String subject, String body) {}
 
-    SandboxEmailChannel(CareRelayProperties props, ObjectProvider<JavaMailSender> mail, JdbcClient jdbc) {
+    SandboxEmailChannel(CareRelayProperties props, ObjectProvider<JavaMailSender> mail, JdbcClient jdbc,
+                        java.time.Clock clock) {
+        this.clock = clock;
         this.props = props;
         this.mail = mail;
         this.jdbc = jdbc;
@@ -61,7 +64,7 @@ class SandboxEmailChannel implements DeliveryChannel {
         } else {
             log.info("Sandbox email to {}: {}", to, m.title());
         }
-        recent.addFirst(new Sent(Instant.now(), to, m.title(), m.body()));
+        recent.addFirst(new Sent(clock.instant(), to, m.title(), m.body()));
         while (recent.size() > 100) recent.removeLast();
     }
 
