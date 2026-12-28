@@ -66,6 +66,29 @@ public final class RecoveryEngine {
                 patient == null ? PatientState.empty(entry.patientId()) : patient, history, policy));
     }
 
+    /** The hours somebody can come and the daily limit guide the engine; an administrator may ask regardless. */
+    private static final Set<Exclusion> STAFF_JUDGES = Set.of(Exclusion.OUTSIDE_WINDOWS, Exclusion.DAILY_LIMIT);
+
+    /** Why an administrator cannot ask this person. {@code history} holds only those who said no. */
+    public Optional<Exclusion> exclusionForStaff(WaitEntry entry, Vacancy vacancy, PatientState patient,
+                                                 OfferHistory history) {
+        return EligibilityRule.firstFailure(new EligibilityRule.Candidate(entry, vacancy, patient, history, policy),
+                STAFF_JUDGES);
+    }
+
+    /** The time lies inside the hours this person said they can come. */
+    public boolean fitsWindows(WaitEntry entry, Vacancy vacancy) {
+        return !EligibilityRule.Rules.outsideWindows(new EligibilityRule.Candidate(entry, vacancy, null, null, policy));
+    }
+
+    /** Staff may ask until the time starts; only an answer that could not come in time is pointless. */
+    public Deadline staffDeadline(Instant now, Instant slotStart, Duration window) {
+        Instant expiry = now.plus(window).isBefore(slotStart) ? now.plus(window) : slotStart;
+        Duration remaining = Duration.between(now, expiry);
+        return remaining.compareTo(policy.minReplyTime()) < 0 ? new Deadline.Skip(remaining)
+                : new Deadline.OfferUntil(expiry);
+    }
+
     /**
      * Eligible entries in queue order: joined_at then id (R1). If a patient has several eligible entries only the
      * earliest-joined one is kept (A-22). With a split queue, NEW entries come before EARLIER ones (A-03 off).

@@ -58,7 +58,7 @@ public class DirectoryService {
 
     public record DoctorView(UUID id, String displayName, UUID specialtyId, String specialty, UUID locationId,
                              String location, int defaultDurationMinutes, List<Integer> durations, boolean active,
-                             int version) {}
+                             int version, String registrationNumber, boolean hasSignIn) {}
 
     // ---- specialties -------------------------------------------------------------------------------------
 
@@ -146,50 +146,73 @@ public class DirectoryService {
     }
 
     public record NewDoctor(String login, String password, String displayName, UUID specialtyId,
-                            UUID defaultLocationId, Integer defaultDurationMinutes) {}
+                            UUID defaultLocationId, Integer defaultDurationMinutes, String registrationNumber) {}
 
-    /** Creates the doctor's sign-in account and profile together. */
+    /** Creates the doctor, with a sign-in when one is given. */
     @Transactional
     public DoctorView createDoctor(Actor actor, NewDoctor in) {
-        specialties.findByIdAndClinicId(in.specialtyId(), actor.clinicId())
-                .orElseThrow(() -> ApiException.invalid("specialtyId", "unknown specialty"));
+        if (in.specialtyId() != null) {
+            specialties.findByIdAndClinicId(in.specialtyId(), actor.clinicId())
+                    .orElseThrow(() -> ApiException.invalid("specialtyId", "unknown specialty"));
+        }
         locations.findByIdAndClinicId(in.defaultLocationId(), actor.clinicId())
                 .orElseThrow(() -> ApiException.invalid("defaultLocationId", "unknown location"));
         int duration = in.defaultDurationMinutes() == null ? 30 : in.defaultDurationMinutes();
         if (!DURATIONS.contains(duration)) {
             throw ApiException.invalid("defaultDurationMinutes", "must be 15, 30 or 60");
         }
-        String login = in.login().trim();
-        boolean email = login.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
-        // clinics that joined by request sign in with an email, because short names are only unique inside one clinic
-        boolean needsEmail = jdbc.sql("SELECT registration_number IS NOT NULL AND NOT is_demo FROM clinic WHERE id = ?")
-                .param(actor.clinicId()).query(Boolean.class).single();
-        if (!email && (needsEmail || login.contains("@"))) throw ApiException.invalid("login", "enter the doctor's email");
-        UUID userId;
-        try {
-            userId = jdbc.sql("""
-                    INSERT INTO user_account (clinic_id, login, email, password_hash, role)
-                    VALUES (?, ?, ?, ?, 'DOCTOR') RETURNING id""")
-                    .params(actor.clinicId(), login, email ? login : null, encoder.encode(in.password()))
-                    .query(UUID.class).single();
-        } catch (DataIntegrityViolationException e) {
-            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.ALIAS_TAKEN, "This sign-in name is already taken.");
-        }
+        UUID userId = in.login() == null || in.login().isBlank() ? null : createAccount(actor, in.login(), in.password());
         Doctor d = doctors.saveAndFlush(new Doctor(actor.clinicId(), userId, in.specialtyId(),
                 in.defaultLocationId(), in.displayName().trim(), duration));
+        d.setRegistrationNumber(in.registrationNumber() == null || in.registrationNumber().isBlank() ? null
+                : in.registrationNumber().trim());
         audit.write(new DecisionEventWriter.Event(actor.clinicId(), actor.userId(), null, "DOCTOR", d.getId(),
                 "DOCTOR_CREATED", null, "ACTIVE", null, Map.of()));
         return view(actor.clinicId(), d);
     }
 
+    /** For a doctor who came with the registration and now wants to see their own day. */
+    @Transactional
+    public DoctorView giveSignIn(Actor actor, UUID id, String login, String password) {
+        Doctor d = doctors.findByIdAndClinicId(id, actor.clinicId()).orElseThrow(ApiException::notFound);
+        if (d.getUserId() != null) {
+            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.ALIAS_TAKEN, "This doctor can already sign in.");
+        }
+        d.setUserId(createAccount(actor, login, password));
+        audit.write(new DecisionEventWriter.Event(actor.clinicId(), actor.userId(), null, "DOCTOR", d.getId(),
+                "DOCTOR_SIGN_IN_CREATED", null, null, null, Map.of()));
+        return view(actor.clinicId(), doctors.saveAndFlush(d));
+    }
+
+    private UUID createAccount(Actor actor, String typed, String password) {
+        if (password == null) throw ApiException.invalid("password", "choose a password of 8 characters or more");
+        String login = typed.trim();
+        boolean email = login.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
+        // clinics that joined by request sign in with an email, because short names are only unique inside one clinic
+        boolean needsEmail = jdbc.sql("SELECT registration_number IS NOT NULL AND NOT is_demo FROM clinic WHERE id = ?")
+                .param(actor.clinicId()).query(Boolean.class).single();
+        if (!email && (needsEmail || login.contains("@"))) throw ApiException.invalid("login", "enter the doctor's email");
+        try {
+            return jdbc.sql("""
+                    INSERT INTO user_account (clinic_id, login, email, password_hash, role)
+                    VALUES (?, ?, ?, ?, 'DOCTOR') RETURNING id""")
+                    .params(actor.clinicId(), login, email ? login : null, encoder.encode(password))
+                    .query(UUID.class).single();
+        } catch (DataIntegrityViolationException e) {
+            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.ALIAS_TAKEN, "This sign-in name is already taken.");
+        }
+    }
+
     public record DoctorPatch(String displayName, UUID specialtyId, UUID defaultLocationId,
-                              Integer defaultDurationMinutes, Boolean active, Integer version) {}
+                              Integer defaultDurationMinutes, Boolean active, Integer version,
+                              String registrationNumber) {}
 
     @Transactional
     public DoctorView updateDoctor(Actor actor, UUID id, DoctorPatch p) {
         Doctor d = doctors.findByIdAndClinicId(id, actor.clinicId()).orElseThrow(ApiException::notFound);
         checkVersion(p.version(), d.getVersion());
         if (p.displayName() != null) d.setDisplayName(p.displayName().trim());
+        if (p.registrationNumber() != null) d.setRegistrationNumber(p.registrationNumber().trim());
         if (p.specialtyId() != null) {
             specialties.findByIdAndClinicId(p.specialtyId(), actor.clinicId())
                     .orElseThrow(() -> ApiException.invalid("specialtyId", "unknown specialty"));
@@ -236,9 +259,9 @@ public class DirectoryService {
                 SELECT DISTINCT duration_minutes FROM schedule_rule WHERE doctor_id = ? AND active
                 ORDER BY duration_minutes""").param(d.getId()).query(Integer.class).list();
         if (durations.isEmpty()) durations = List.of(d.getDefaultDurationMinutes());
-        return new DoctorView(d.getId(), d.getDisplayName(), d.getSpecialtyId(), spec.get(d.getSpecialtyId()),
+        return new DoctorView(d.getId(), d.getDisplayName(), d.getSpecialtyId(), d.getSpecialtyId() == null ? null : spec.get(d.getSpecialtyId()),
                 d.getDefaultLocationId(), loc.get(d.getDefaultLocationId()), d.getDefaultDurationMinutes(),
-                durations, d.isActive(), d.getVersion());
+                durations, d.isActive(), d.getVersion(), d.getRegistrationNumber(), d.getUserId() != null);
     }
 
     private static void checkVersion(Integer expected, int actual) {

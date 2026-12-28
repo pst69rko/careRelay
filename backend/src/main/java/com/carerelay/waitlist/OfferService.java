@@ -119,6 +119,14 @@ public class OfferService {
         return new ReplyResult(o.id(), "DECLINED", null, null);
     }
 
+    /** Staff take the question back, to ask somebody else. The patient is told that the time is gone. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void takeBack(Actor actor, UUID offerId) {
+        OfferRow o = store.offer(offerId).filter(x -> x.clinicId().equals(actor.clinicId()))
+                .orElseThrow(ApiException::notFound);
+        if (!booking.close(o.reservationId(), "REVOKED", actor.userId(), "TAKEN_BACK")) throw closed(o, time.now());
+    }
+
     /** F38: an offer that could not be delivered is closed at once, so the next patient is asked without waiting. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void deliveryFailed(UUID offerId) {

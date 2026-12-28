@@ -22,6 +22,7 @@ class T14PatientAppOffTest extends ClinicFirstTest {
                 .content("{\"alias\":\"newpatient\",\"password\":\"some-password\",\"clinicId\":\"%s\"}".formatted(c.id()))).andReturn();
         assertThat(body(r)).contains("PATIENT_APP_OFF");
         assertThat(body(mvc.perform(get("/api/v1/public/config")).andReturn())).contains("\"patientApp\":false");
+        assertThat(status(mvc.perform(get("/api/v1/public/search")).andReturn())).as("Find a doctor has its own switch").isEqualTo(200);
 
         UUID visit = uuid(bookFor(slot(ist(2027, 6, 11, 12, 0)), patient("First Test", number()), "Fever"), "$.appointmentId");
         String number = number();

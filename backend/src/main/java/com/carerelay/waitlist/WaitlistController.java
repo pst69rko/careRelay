@@ -32,14 +32,16 @@ public class WaitlistController {
     private final OfferService offers;
     private final CallTaskService tasks;
     private final VacancyService vacancies;
+    private final StaffRefillService refill;
     private final IdempotencyGuard idempotency;
 
     public WaitlistController(WaitlistService waitlist, OfferService offers, CallTaskService tasks,
-                              VacancyService vacancies, IdempotencyGuard idempotency) {
+                              VacancyService vacancies, StaffRefillService refill, IdempotencyGuard idempotency) {
         this.waitlist = waitlist;
         this.offers = offers;
         this.tasks = tasks;
         this.vacancies = vacancies;
+        this.refill = refill;
         this.idempotency = idempotency;
     }
 
@@ -147,6 +149,35 @@ public class WaitlistController {
     @PreAuthorize("hasRole('ADMIN')")
     public VacancyService.VacancyList vacancies(@RequestParam(required = false) String status) {
         return vacancies.list(CurrentActor.require(), status);
+    }
+
+    // ---- a cancelled time: the administrator chooses who to ask ---------------------------------------------
+
+    @GetMapping("/admin/vacancies/{id}/candidates")
+    @PreAuthorize("hasRole('ADMIN')")
+    public StaffRefillService.Refill candidates(@PathVariable UUID id) {
+        return refill.candidates(CurrentActor.require(), id);
+    }
+
+    public record AskBody(@NotNull UUID waitEntryId) {}
+
+    @PostMapping("/admin/vacancies/{id}/ask")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Object> ask(@PathVariable UUID id, @RequestHeader("Idempotency-Key") String key,
+                                      @Valid @RequestBody AskBody b) {
+        Actor actor = CurrentActor.require();
+        return idempotency.execute(actor, "POST /admin/vacancies/ask", key, id, b,
+                () -> ResponseEntity.ok(refill.ask(actor, id, b.waitEntryId())));
+    }
+
+    @PostMapping("/admin/offers/{id}/take-back")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Object> takeBack(@PathVariable UUID id, @RequestHeader("Idempotency-Key") String key) {
+        Actor actor = CurrentActor.require();
+        return idempotency.execute(actor, "POST /admin/offers/take-back", key, id, null, () -> {
+            offers.takeBack(actor, id);
+            return ResponseEntity.noContent().build();
+        });
     }
 
     public record ReleaseBody(@NotBlank String target) {}

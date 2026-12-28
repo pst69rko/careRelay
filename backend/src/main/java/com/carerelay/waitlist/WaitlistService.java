@@ -63,7 +63,8 @@ public class WaitlistService {
     public record EntryView(UUID id, String type, String status, UUID doctorId, String doctorName, UUID patientId,
                             String patientAlias, LocalDate from, LocalDate to, List<Window> localWindows,
                             int noticeMinutes, String channel, boolean optedIn, OffsetDateTime joinedAt,
-                            Integer durationMinutes, OriginalVisit originalVisit, UUID pendingOfferId, int version) {}
+                            Integer durationMinutes, OriginalVisit originalVisit, UUID pendingOfferId, int version,
+                            String whatsappNumber, String purpose) {}
 
     @Transactional(propagation = Propagation.MANDATORY)
     public EntryView join(Actor actor, JoinRequest req) {
@@ -267,7 +268,7 @@ public class WaitlistService {
             SELECT w.id, w.type, w.status, w.doctor_id, d.display_name, w.patient_id, p.display_name, w.range_from,
               w.range_to, w.notice_minutes, w.channel, w.opted_in, w.joined_at, w.duration_minutes,
               a.id, a.start_at, a.reference_code,
-              (SELECT o.id FROM offer o WHERE o.wait_entry_id = w.id AND o.status = 'PENDING'), w.version
+              (SELECT o.id FROM offer o WHERE o.wait_entry_id = w.id AND o.status = 'PENDING'), w.version, p.whatsapp_number, w.purpose
             FROM wait_entry w JOIN doctor d ON d.id = w.doctor_id JOIN patient p ON p.id = w.patient_id
             LEFT JOIN appointment a ON a.id = w.original_visit_id""";
 
@@ -278,7 +279,7 @@ public class WaitlistService {
                 rs.getString(5), rs.getObject(6, UUID.class), rs.getString(7), rs.getDate(8).toLocalDate(),
                 rs.getDate(9).toLocalDate(), List.of(), rs.getInt(10), rs.getString(11), rs.getBoolean(12),
                 time.local(rs.getTimestamp(13).toInstant()), (Integer) rs.getObject(14), ov,
-                rs.getObject(18, UUID.class), rs.getInt(19));
+                rs.getObject(18, UUID.class), rs.getInt(19), rs.getString(20), rs.getString(21));
     }
 
     private static EntryView withWindows(EntryView e, List<LocalWindow> w) {
@@ -286,6 +287,6 @@ public class WaitlistService {
                 e.patientAlias(), e.from(), e.to(),
                 w.stream().map(x -> new Window(x.day().getValue(), x.from(), x.to())).toList(), e.noticeMinutes(),
                 e.channel(), e.optedIn(), e.joinedAt(), e.durationMinutes(), e.originalVisit(), e.pendingOfferId(),
-                e.version());
+                e.version(), e.whatsappNumber(), e.purpose());
     }
 }

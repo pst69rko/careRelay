@@ -3,6 +3,7 @@ package com.carerelay.onboarding;
 import com.carerelay.common.security.CurrentActor;
 import com.carerelay.onboarding.OnboardingService.ClinicView;
 import com.carerelay.onboarding.OnboardingService.Decision;
+import com.carerelay.onboarding.OnboardingService.DoctorLine;
 import com.carerelay.onboarding.OnboardingService.Form;
 import com.carerelay.onboarding.OnboardingService.RequestView;
 import com.carerelay.onboarding.OnboardingService.StatusView;
@@ -38,20 +39,25 @@ class OnboardingController {
         this.service = service;
     }
 
+    public record DoctorBody(@NotBlank @Size(max = 100) String name,
+                             @NotBlank @Size(max = 60) String registrationNumber, UUID specialtyId) {}
+
     public record FormBody(
-            @NotNull @Pattern(regexp = "CLINIC|HOSPITAL") String kind,
+            @NotNull @Pattern(regexp = "CLINIC|HOSPITAL|MULTI_SPECIALTY") String kind,
             @NotBlank @Size(max = 120) String name,
             @NotBlank @Size(max = 60) String registrationNumber,
             @NotBlank @Size(max = 200) String addressLine,
             @NotBlank @Size(max = 60) String city,
             @NotBlank @Pattern(regexp = "[+0-9 ()-]{6,20}", message = "enter a phone number") String phone,
-            @NotEmpty(message = "choose at least one") @Size(max = 20) List<@NotNull UUID> specialtyIds,
+            @NotNull @Size(max = 40) List<@NotNull UUID> specialtyIds,
+            @NotEmpty(message = "add at least one doctor") @Size(max = 200) List<@NotNull @Valid DoctorBody> doctors,
             @NotBlank @Size(max = 100) String adminName,
             @NotBlank @Email @Size(max = 200) String adminEmail,
             @NotBlank String adminWhatsapp) {
         Form toForm() {
-            return new Form(kind, name, registrationNumber, addressLine, city, phone, specialtyIds, adminName, adminEmail,
-                    adminWhatsapp);
+            return new Form(kind, name, registrationNumber, addressLine, city, phone, specialtyIds,
+                    doctors.stream().map(d -> new DoctorLine(d.name(), d.registrationNumber(), d.specialtyId())).toList(),
+                    adminName, adminEmail, adminWhatsapp);
         }
     }
 

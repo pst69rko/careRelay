@@ -45,10 +45,12 @@ public class VacancyService {
     private final OutboxWriter outbox;
     private final InboxWriter inbox;
     private final TransactionTemplate tx;
+    private final StaffRefillService refill;
 
     public VacancyService(JdbcClient jdbc, WaitlistStore store, RecoveryCoordinator coordinator,
                           BookingService booking, ClinicTime time, CareRelayProperties props,
-                          DecisionEventWriter audit, OutboxWriter outbox, InboxWriter inbox, TransactionTemplate tx) {
+                          DecisionEventWriter audit, OutboxWriter outbox, InboxWriter inbox, TransactionTemplate tx,
+                          StaffRefillService refill) {
         this.jdbc = jdbc;
         this.store = store;
         this.coordinator = coordinator;
@@ -59,13 +61,14 @@ public class VacancyService {
         this.outbox = outbox;
         this.inbox = inbox;
         this.tx = tx;
+        this.refill = refill;
     }
 
     public record VacancyView(UUID id, String status, String cause, UUID slotId, OffsetDateTime startAt,
                               OffsetDateTime endAt, UUID doctorId, String doctorName, OffsetDateTime openedAt,
                               OffsetDateTime reviewDueAt, OffsetDateTime releasedAt, String filledChannel,
                               String sourcePatientAlias, String pendingOfferPatientAlias,
-                              OffsetDateTime pendingOfferExpiresAt, int offersMade, int version) {}
+                              OffsetDateTime pendingOfferExpiresAt, int offersMade, int version, int waiting) {}
 
     public record VacancyList(List<VacancyView> items, OffsetDateTime serverNow) {}
 
@@ -90,8 +93,17 @@ public class VacancyService {
                 time.local(rs.getTimestamp(6).toInstant()), rs.getObject(7, UUID.class), rs.getString(8),
                 time.local(rs.getTimestamp(9).toInstant()), ts(rs.getTimestamp(10)), ts(rs.getTimestamp(11)),
                 rs.getString(12), rs.getString(13), rs.getString(14), ts(rs.getTimestamp(15)), rs.getInt(16),
-                rs.getInt(17))).list();
+                rs.getInt(17), 0)).list().stream().map(this::withWaiting).toList();
         return new VacancyList(items, time.serverNow());
+    }
+
+    /** How many people staff could ask now; only worth counting while the time is still to be given away. */
+    private VacancyView withWaiting(VacancyView v) {
+        if (!"RECOVERY".equals(v.status())) return v;
+        return new VacancyView(v.id(), v.status(), v.cause(), v.slotId(), v.startAt(), v.endAt(), v.doctorId(),
+                v.doctorName(), v.openedAt(), v.reviewDueAt(), v.releasedAt(), v.filledChannel(), v.sourcePatientAlias(),
+                v.pendingOfferPatientAlias(), v.pendingOfferExpiresAt(), v.offersMade(), v.version(),
+                refill.waiting(v.id()));
     }
 
     /** Staff decision on a REVIEW opening: to the waiting list (RECOVERY) or straight to public search. */
@@ -101,9 +113,10 @@ public class VacancyService {
                 .orElseThrow(ApiException::notFound);
         booking.lockForRecovery(peek.doctorId(), null);
         VacancyRow v = store.vacancy(vacancyId).orElseThrow();
-        if (!"REVIEW".equals(v.status())) {
+        boolean mayPublish = "RECOVERY".equals(v.status()) && "PUBLIC".equals(target) && !store.hasPendingOffer(v.id());
+        if (!"REVIEW".equals(v.status()) && !mayPublish) {
             throw new ApiException(HttpStatus.CONFLICT, ErrorCode.INVALID_TRANSITION,
-                    "This opening is no longer waiting for review.");
+                    "This time is not waiting for a decision any more.");
         }
         Instant now = time.now();
         if ("WAITLIST".equals(target)) {

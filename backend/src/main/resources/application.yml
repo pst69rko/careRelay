@@ -15,6 +15,10 @@ spring:
     cache-names: activeSessions
     caffeine:
       spec: maximumSize=10000,expireAfterWrite=30s   # revoke() evicts at once; this bounds staleness elsewhere
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
   jackson:
     time-zone: Asia/Kolkata
 
@@ -79,6 +83,9 @@ carerelay:
   shared-waitlist-queue: true              # A-03: NEW and EARLIER entries share one queue by join time
   review-deadline: 30m                     # A-01: REVIEW slots get an owner deadline, then an alert
   near-term-capacity-days: 7
+  recovery-mode: ${RECOVERY_MODE:STAFF}    # STAFF: the administrator asks somebody; AUTOMATIC: the engine asks in order
+  staff-offer-window: 2h                   # time to answer when the administrator asked; never past the start
+  reminder-before: 1h
   features:
     near-term-capacity-to-waitlist: false  # A-02: P1, off by default
     sse: true
@@ -86,6 +93,7 @@ carerelay:
     proposals: true
     email: false
     patient-app: ${PATIENT_APP_ENABLED:true}   # false at go-live: patients cannot register, sign in or use old tokens
+    public-search: ${PUBLIC_SEARCH_ENABLED:true}   # Find a doctor, the front page; independent of the patient role
 
 logging:
   pattern:

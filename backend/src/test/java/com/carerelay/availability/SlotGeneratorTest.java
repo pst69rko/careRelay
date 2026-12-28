@@ -141,6 +141,18 @@ class SlotGeneratorTest {
     }
 
     @Test
+    void aLongerVisitOverPublishedTimesIsNoConflict() {
+        List<Candidate> cs = generate(List.of(rule(1, "09:00", "11:00", 30, List.of())), List.of());
+        Existing hour = new Existing(UUID.randomUUID(), cs.get(1).start(), cs.get(2).end(), LOC, "BOOKED");
+        SlotGenerator.Plan plan = SlotGenerator.diff(cs, List.of(hour));
+        assertThat(plan.conflicts()).isEmpty();
+        assertThat(plan.toInsert()).extracting(Candidate::start).containsExactly(cs.get(0).start(), cs.get(3).start());
+        // hours that end in the middle of it are refused, as for any booked time
+        List<Candidate> shorter = generate(List.of(rule(1, "09:00", "10:00", 30, List.of())), List.of());
+        assertThat(SlotGenerator.diff(shorter, List.of(hour)).conflicts()).containsExactly(hour);
+    }
+
+    @Test
     void blockedSlotsAreLeftToTheAbsenceWorkflow() {
         Rule r = rule(1, "09:00", "10:00", 30, List.of());
         List<Candidate> cs = generate(List.of(r), List.of());

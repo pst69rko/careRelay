@@ -73,28 +73,33 @@ public class ProposalService {
                 .query((rs, n) -> new Open(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, UUID.class),
                         rs.getTimestamp(6).toInstant(), rs.getTimestamp(7).toInstant())).list();
-        Set<UUID> taken = new HashSet<>(); // do not suggest the same time to two patients
+        List<Object[]> taken = new ArrayList<>(); // do not suggest the same time to two patients
         List<Suggestion> out = new ArrayList<>();
         Instant earliest = time.now().plus(props.bookingCutoff());
         for (Open c : cases) {
-            long minutes = java.time.Duration.between(c.start(), c.end()).toMinutes();
+            int minutes = (int) java.time.Duration.between(c.start(), c.end()).toMinutes();
             List<Object[]> candidates = jdbc.sql("""
-                    SELECT s.id, s.start_at, s.end_at FROM slot s
+                    SELECT s.id, s.start_at, s.start_at + make_interval(mins => :minutes) FROM slot s
                     WHERE s.doctor_id = :doctor AND s.status = 'AVAILABLE' AND s.start_at > :earliest
-                      AND extract(epoch FROM (s.end_at - s.start_at)) / 60 = :minutes
+                      AND (SELECT sum(x.end_at - x.start_at) FROM slot x WHERE x.doctor_id = s.doctor_id
+                        AND x.location_id = s.location_id AND x.status = 'AVAILABLE' AND x.start_at >= s.start_at
+                        AND x.end_at <= s.start_at + make_interval(mins => :minutes)) = make_interval(mins => :minutes)
                       AND NOT EXISTS (SELECT 1 FROM appointment a WHERE a.patient_id = :patient
-                        AND a.status IN ('BOOKED','CHECKED_IN','IN_PROGRESS') AND a.start_at < s.end_at AND a.end_at > s.start_at)
+                        AND a.status IN ('BOOKED','CHECKED_IN','IN_PROGRESS') AND a.start_at < s.start_at + make_interval(mins => :minutes)
+                        AND a.end_at > s.start_at)
                     ORDER BY s.start_at, s.id LIMIT 50""")
                     .param("doctor", c.doctorId()).param("earliest", Timestamp.from(earliest))
                     .param("minutes", minutes).param("patient", c.patientId())
                     .query((rs, n) -> new Object[] {rs.getObject(1, UUID.class), rs.getTimestamp(2).toInstant(),
                             rs.getTimestamp(3).toInstant()}).list();
-            Object[] pick = candidates.stream().filter(x -> !taken.contains((UUID) x[0])).findFirst().orElse(null);
+            Object[] pick = candidates.stream().filter(x -> taken.stream().noneMatch(y -> y[3].equals(c.doctorId())
+                    && ((Instant) x[1]).isBefore((Instant) y[2]) && ((Instant) y[1]).isBefore((Instant) x[2])))
+                    .findFirst().orElse(null);
             if (pick == null) {
                 out.add(new Suggestion(c.caseId(), c.visitId(), c.alias(), time.local(c.start()), null, null, null,
                         "No compatible time; contact the patient"));
             } else {
-                taken.add((UUID) pick[0]);
+                taken.add(new Object[] {pick[0], pick[1], pick[2], c.doctorId()});
                 out.add(new Suggestion(c.caseId(), c.visitId(), c.alias(), time.local(c.start()), (UUID) pick[0],
                         time.local((Instant) pick[1]), time.local((Instant) pick[2]), null));
             }

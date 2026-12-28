@@ -22,10 +22,15 @@ public class Doctor extends Auditable {
     @Column(name = "clinic_id", nullable = false, updatable = false)
     private UUID clinicId;
 
-    @Column(name = "user_id", nullable = false, updatable = false)
+    /** Null until the administrator gives this doctor a sign-in; a hospital can run without one. */
+    @Column(name = "user_id")
     private UUID userId;
 
-    @Column(name = "specialty_id", nullable = false)
+    @Column(name = "registration_number")
+    private String registrationNumber;
+
+    /** Null in a clinic that works without specialties. */
+    @Column(name = "specialty_id")
     private UUID specialtyId;
 
     @Column(name = "default_location_id", nullable = false)
@@ -58,6 +63,9 @@ public class Doctor extends Auditable {
     public UUID getId() { return id; }
     public UUID getClinicId() { return clinicId; }
     public UUID getUserId() { return userId; }
+    public void setUserId(UUID userId) { this.userId = userId; }
+    public String getRegistrationNumber() { return registrationNumber; }
+    public void setRegistrationNumber(String number) { this.registrationNumber = number; }
     public UUID getSpecialtyId() { return specialtyId; }
     public void setSpecialtyId(UUID specialtyId) { this.specialtyId = specialtyId; }
     public UUID getDefaultLocationId() { return defaultLocationId; }

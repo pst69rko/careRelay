@@ -33,11 +33,11 @@ public class DirectoryController {
     public record LocationRequest(@NotBlank @Size(max = 80) String name, @Size(max = 200) String addressLine) {}
     public record LocationPatch(@Size(min = 1, max = 80) String name, @Size(max = 200) String addressLine,
                                 Integer version) {}
-    public record DoctorRequest(@NotBlank @Size(min = 3, max = 200) String login,
-                                @NotBlank @Size(min = 8, max = 72) String password,
-                                @NotBlank @Size(max = 80) String displayName,
-                                @NotNull UUID specialtyId, @NotNull UUID defaultLocationId,
-                                Integer defaultDurationMinutes) {}
+    /** Without a login the doctor is added but cannot sign in; {@link #giveSignIn} adds that later. */
+    public record DoctorRequest(@Size(min = 3, max = 200) String login, @Size(min = 8, max = 72) String password,
+                                @NotBlank @Size(max = 80) String displayName, UUID specialtyId,
+                                @NotNull UUID defaultLocationId, Integer defaultDurationMinutes,
+                                @Size(max = 60) String registrationNumber) {}
 
     @GetMapping("/specialties")
     public List<DirectoryService.SpecialtyView> specialties() {
@@ -92,7 +92,15 @@ public class DirectoryController {
     public DirectoryService.DoctorView createDoctor(@Valid @RequestBody DoctorRequest body) {
         return service.createDoctor(CurrentActor.require(), new DirectoryService.NewDoctor(body.login(),
                 body.password(), body.displayName(), body.specialtyId(), body.defaultLocationId(),
-                body.defaultDurationMinutes()));
+                body.defaultDurationMinutes(), body.registrationNumber()));
+    }
+
+    public record SignInBody(@NotBlank @Size(max = 200) String login, @NotBlank @Size(min = 8, max = 72) String password) {}
+
+    @PostMapping("/doctors/{id}/sign-in")
+    @PreAuthorize("hasRole('ADMIN')")
+    public DirectoryService.DoctorView giveSignIn(@PathVariable UUID id, @Valid @RequestBody SignInBody body) {
+        return service.giveSignIn(CurrentActor.require(), id, body.login(), body.password());
     }
 
     @PatchMapping("/doctors/{id}")

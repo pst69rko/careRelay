@@ -30,7 +30,8 @@ class T10OnboardingTest extends FlowTest {
         UUID ortho = jdbc.sql("SELECT id FROM specialty_catalogue WHERE name = 'Orthopedics'").query(UUID.class).single();
         return """
                 {"kind":"HOSPITAL","name":"%s","registrationNumber":"MH-%s","addressLine":"5 Hill Road","city":"Pune",
-                 "phone":"020 5550 7788","specialtyIds":["%s"],"adminName":"Test Admin","adminEmail":"%s",
+                 "phone":"020 5550 7788","specialtyIds":["%s"],
+                 "doctors":[{"name":"meera bhosale","registrationNumber":"MMC-18204"}],"adminName":"Test Admin","adminEmail":"%s",
                  "adminWhatsapp":"98765 43210"}""".formatted(name, name, ortho, email);
     }
 
@@ -127,5 +128,61 @@ class T10OnboardingTest extends FlowTest {
         static <T> T at(MvcResult r, String path) throws Exception {
             return FlowTest.read(r, path);
         }
+    }
+
+    @Test
+    void aMultiSpecialtyHospitalArrivesWithItsDoctors() throws Exception {
+        UUID ortho = specialty("Orthopedics");
+        UUID skin = specialty("Dermatology");
+        String doctors = "[{\"name\":\"Dr. Meera Bhosale\",\"registrationNumber\":\"MMC-1\",\"specialtyId\":\"%s\"},"
+                + "{\"name\":\"imran  qureshi\",\"registrationNumber\":\"MMC-2\",\"specialtyId\":\"%s\"}]";
+        assertThat(status(open(post("/api/v1/public/clinic-requests"), hospital(ortho, skin, "[]"))))
+                .as("at least one doctor").isEqualTo(422);
+        MvcResult wrong = open(post("/api/v1/public/clinic-requests"),
+                hospital(ortho, skin, doctors.formatted(ortho, specialty("Cardiology"))));
+        assertThat(body(wrong)).contains("doctors[1].specialtyId");
+
+        MvcResult sent = open(post("/api/v1/public/clinic-requests"), hospital(ortho, skin, doctors.formatted(ortho, skin)));
+        assertThat(status(sent)).as(body(sent)).isEqualTo(201);
+        UUID id = uuid(sent, "$.id");
+        MvcResult review = getJson(platform, "/api/v1/platform/requests/" + id);
+        assertThat((String) read(review, "$.form.doctors[1].name")).isEqualTo("Dr imran qureshi");
+        UUID clinic = uuid(decide(id, "APPROVE", "", 0), "$.clinicId");
+
+        String token = read(sent, "$.token");
+        open(post("/api/v1/public/clinic-requests/" + token + "/password"), "{\"password\":\"a-good-password\"}");
+        Auth admin = auth(loginByEmail(email, "a-good-password"));
+        MvcResult list = getJson(admin, "/api/v1/doctors");
+        assertThat((Integer) read(list, "$.length()")).isEqualTo(2);
+        assertThat((String) read(list, "$[0].specialty")).isEqualTo("Orthopedics");
+        assertThat((Boolean) read(list, "$[0].hasSignIn")).isFalse();
+
+        // the doctor gets a sign-in later, once
+        String url = "/api/v1/doctors/" + read(list, "$[0].id") + "/sign-in";
+        String login = "{\"login\":\"doc-%s\",\"password\":\"another-password\"}".formatted(email);
+        assertThat(status(postJson(admin, url, null, login))).isEqualTo(200);
+        assertThat(status(postJson(admin, url, null, login))).isEqualTo(409);
+        assertThat(loginByEmail("doc-" + email, "another-password").getResponse().getStatus()).isEqualTo(200);
+        assertThat(count("SELECT count(*) FROM doctor WHERE clinic_id = ? AND user_id IS NOT NULL", clinic)).isEqualTo(1);
+    }
+
+    @Test
+    void aSmallClinicMayHaveNoSpecialty() throws Exception {
+        String json = form().replaceAll("\"specialtyIds\":\\[[^]]*]", "\"specialtyIds\":[]").replace("HOSPITAL", "CLINIC");
+        MvcResult sent = open(post("/api/v1/public/clinic-requests"), json);
+        assertThat(status(sent)).as(body(sent)).isEqualTo(201);
+        UUID clinic = uuid(decide(uuid(sent, "$.id"), "APPROVE", "", 0), "$.clinicId");
+        assertThat(count("SELECT count(*) FROM doctor WHERE clinic_id = ? AND specialty_id IS NULL", clinic)).isEqualTo(1);
+    }
+
+    private UUID specialty(String name) {
+        return jdbc.sql("SELECT id FROM specialty_catalogue WHERE name = ?").param(name).query(UUID.class).single();
+    }
+
+    private String hospital(UUID a, UUID b, String doctors) {
+        return """
+                {"kind":"MULTI_SPECIALTY","name":"%s","registrationNumber":"MH-%s","addressLine":"5 Hill Road","city":"Pune",
+                 "phone":"020 5550 7788","specialtyIds":["%s","%s"],"doctors":%s,"adminName":"Test Admin","adminEmail":"%s",
+                 "adminWhatsapp":"98765 43210"}""".formatted(name, name, a, b, doctors, email);
     }
 }

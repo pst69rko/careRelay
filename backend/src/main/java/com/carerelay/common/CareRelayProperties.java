@@ -34,7 +34,12 @@ public record CareRelayProperties(
         @DefaultValue("30m") Duration reviewDeadline,
         /* A-02: near-term new capacity window (only used when features.nearTermCapacityToWaitlist is on). */
         @DefaultValue("7") int nearTermCapacityDays,
-        @DefaultValue("24h") Duration reminderBefore,
+        /* one reminder, this long before the visit */
+        @DefaultValue("1h") Duration reminderBefore,
+        /* who gives a cancelled time to somebody on the waiting list */
+        @DefaultValue("STAFF") RecoveryMode recoveryMode,
+        /* how long a patient has to answer when staff asked them; never past the start of the time */
+        @DefaultValue("2h") Duration staffOfferWindow,
         @DefaultValue("24h") Duration requestResultTtl,
         @DefaultValue("24h") Duration proposalTtl,
         @DefaultValue("50") int searchPageSize,
@@ -45,6 +50,9 @@ public record CareRelayProperties(
         @DefaultValue RateLimits rateLimits,
         @DefaultValue Demo demo) {
 
+    /** STAFF: the administrator chooses who to ask. AUTOMATIC: the engine asks people in queue order (spec section 8). */
+    public enum RecoveryMode { STAFF, AUTOMATIC }
+
     /** Feature flags (Strategy-like switches for P1 behaviour). */
     public record Features(
             @DefaultValue("false") boolean nearTermCapacityToWaitlist,
@@ -53,7 +61,9 @@ public record CareRelayProperties(
             @DefaultValue("true") boolean proposals,
             @DefaultValue("false") boolean email,
             /* The patient role as a whole: registration, sign-in and existing tokens. Off = clinic-only product. */
-            @DefaultValue("true") boolean patientApp) {}
+            @DefaultValue("true") boolean patientApp,
+            /* Find a doctor: the public front page. Separate from the patient role, so it can stay on without it. */
+            @DefaultValue("true") boolean publicSearch) {}
 
     public record Outbox(
             @DefaultValue("25") int batch,

@@ -51,13 +51,13 @@ class SearchService {
                      ELSE word_similarity(:q, lower(d.display_name)) END AS by_doctor,
                 CASE WHEN :q = '' THEN 0
                      WHEN position(:q IN lower(s.name)) > 0 OR :q = ANY (g.synonyms) THEN 1
-                     ELSE GREATEST(word_similarity(:q, lower(s.name)),
-                       (SELECT max(similarity(:q, y)) FROM unnest(g.synonyms) y)) END AS by_specialty,
+                     ELSE COALESCE(GREATEST(word_similarity(:q, lower(s.name)),
+                       (SELECT max(similarity(:q, y)) FROM unnest(g.synonyms) y)), 0) END AS by_specialty,
                 CASE WHEN :q = '' THEN 0 WHEN position(:q IN lower(c.name)) > 0 THEN 1
                      ELSE word_similarity(:q, lower(c.name)) END AS by_clinic
               FROM doctor d JOIN clinic c ON c.id = d.clinic_id AND c.status = 'ACTIVE'
-              JOIN specialty s ON s.id = d.specialty_id AND s.active LEFT JOIN specialty_catalogue g ON g.id = s.catalogue_id
-              WHERE d.active AND (CAST(:clinic AS uuid) IS NULL OR c.id = :clinic)
+              LEFT JOIN specialty s ON s.id = d.specialty_id AND s.active LEFT JOIN specialty_catalogue g ON g.id = s.catalogue_id
+              WHERE d.active AND (s.id IS NOT NULL OR d.specialty_id IS NULL) AND (CAST(:clinic AS uuid) IS NULL OR c.id = :clinic)
                 AND (:city = '' OR lower(c.city) = :city)
                 AND EXISTS (SELECT 1 FROM schedule_rule r WHERE r.doctor_id = d.id AND r.active)) hit
             WHERE GREATEST(by_doctor, by_specialty, by_clinic) >= :similar

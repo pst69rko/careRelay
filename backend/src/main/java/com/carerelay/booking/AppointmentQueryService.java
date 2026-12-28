@@ -35,7 +35,7 @@ public class AppointmentQueryService {
                             OffsetDateTime endAt, int durationMinutes, UUID doctorId, String doctorName,
                             String specialty, String location, UUID patientId, String patientAlias,
                             String bookingChannel, UUID priorId, UUID earlierEntryId, boolean openCase,
-                            int version, String purpose, String messageStatus) {}
+                            int version, String purpose, String messageStatus, String outcomeCode) {}
 
     public record TimelineItem(OffsetDateTime at, String event, String fromStatus, String toStatus,
                                String reasonCode, String actor, Map<String, Object> details) {}
@@ -49,8 +49,9 @@ public class AppointmentQueryService {
               EXISTS (SELECT 1 FROM disruption_case c WHERE c.source_visit_id = a.id AND c.status = 'OPEN'),
               a.version, a.purpose,
               (SELECT m.status FROM whatsapp_message m WHERE m.visit_id = a.id AND m.template IS NOT NULL
-                ORDER BY m.created_at DESC, m.id LIMIT 1)
-            FROM appointment a JOIN doctor d ON d.id = a.doctor_id JOIN specialty sp ON sp.id = d.specialty_id
+                ORDER BY m.created_at DESC, m.id LIMIT 1), a.outcome_code
+            FROM appointment a JOIN doctor d ON d.id = a.doctor_id
+            LEFT JOIN specialty sp ON sp.id = d.specialty_id
             JOIN slot s ON s.id = a.slot_id JOIN location l ON l.id = s.location_id JOIN patient p ON p.id = a.patient_id
             """;
 
@@ -105,7 +106,8 @@ public class AppointmentQueryService {
                 time.local(end), (int) java.time.Duration.between(start, end).toMinutes(),
                 rs.getObject(6, UUID.class), rs.getString(7), rs.getString(8), rs.getString(9),
                 rs.getObject(10, UUID.class), rs.getString(11), rs.getString(12), rs.getObject(13, UUID.class),
-                rs.getObject(14, UUID.class), rs.getBoolean(15), rs.getInt(16), rs.getString(17), rs.getString(18));
+                rs.getObject(14, UUID.class), rs.getBoolean(15), rs.getInt(16), rs.getString(17), rs.getString(18),
+                rs.getString(19));
     }
 
     @SuppressWarnings("unchecked")

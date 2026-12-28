@@ -176,7 +176,7 @@ public class SessionController {
                     .single();
         } else if (a.doctorId() != null) {
             profile = jdbc.sql("""
-                    SELECT d.id, d.display_name, s.name FROM doctor d JOIN specialty s ON s.id = d.specialty_id
+                    SELECT d.id, d.display_name, s.name FROM doctor d LEFT JOIN specialty s ON s.id = d.specialty_id
                     WHERE d.id = ?""").param(a.doctorId())
                     .query((rs, n) -> Map.<String, Object>of("doctorId", rs.getObject(1, UUID.class),
                             "displayName", rs.getString(2), "specialty", rs.getString(3)))

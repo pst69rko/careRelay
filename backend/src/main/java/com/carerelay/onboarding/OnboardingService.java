@@ -29,6 +29,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * A clinic asks to join; the platform administrator decides. The applicant has no account yet, so a private link stands
@@ -45,20 +46,25 @@ public class OnboardingService {
     private final AccountService accounts;
     private final SignInService signIn;
     private final DecisionEventWriter audit;
+    private final JsonMapper json;
     private final SecureRandom random = new SecureRandom();
 
     OnboardingService(JdbcClient jdbc, ClinicTime time, CareRelayProperties props, AccountService accounts,
-                      SignInService signIn, DecisionEventWriter audit) {
+                      SignInService signIn, DecisionEventWriter audit, JsonMapper json) {
         this.jdbc = jdbc;
         this.time = time;
         this.props = props;
         this.accounts = accounts;
         this.signIn = signIn;
         this.audit = audit;
+        this.json = json;
     }
 
+    /** One doctor who works there. The specialty is one of the place's own, or null where it has none. */
+    public record DoctorLine(String name, String registrationNumber, UUID specialtyId) {}
+
     public record Form(String kind, String name, String registrationNumber, String addressLine, String city, String phone,
-                       List<UUID> specialtyIds, String adminName, String adminEmail, String adminWhatsapp) {}
+                       List<UUID> specialtyIds, List<DoctorLine> doctors, String adminName, String adminEmail, String adminWhatsapp) {}
 
     public record Submitted(UUID id, String token) {}
 
@@ -81,10 +87,10 @@ public class OnboardingService {
         try {
             id = jdbc.sql("""
                     INSERT INTO clinic_request (kind, name, registration_number, address_line, city, phone, specialty_ids,
-                      admin_name, admin_email, admin_whatsapp, link_hash, link_expires_at, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
+                      doctors, admin_name, admin_email, admin_whatsapp, link_hash, link_expires_at, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
                     .params(f.kind(), f.name(), f.registrationNumber(), f.addressLine(), f.city(), f.phone(),
-                            f.specialtyIds().toArray(UUID[]::new), f.adminName(), f.adminEmail(), f.adminWhatsapp(),
+                            f.specialtyIds().toArray(UUID[]::new), json.writeValueAsString(f.doctors()), f.adminName(), f.adminEmail(), f.adminWhatsapp(),
                             hash(token), Timestamp.from(time.now().plus(LINK_LIFE)), now, now)
                     .query(UUID.class).single();
         } catch (DuplicateKeyException e) {
@@ -108,10 +114,10 @@ public class OnboardingService {
         try {
             jdbc.sql("""
                     UPDATE clinic_request SET kind = ?, name = ?, registration_number = ?, address_line = ?, city = ?,
-                      phone = ?, specialty_ids = ?, admin_name = ?, admin_email = ?, admin_whatsapp = ?, status = ?,
+                      phone = ?, specialty_ids = ?, doctors = CAST(? AS jsonb), admin_name = ?, admin_email = ?, admin_whatsapp = ?, status = ?,
                       link_expires_at = ?, version = version + 1, updated_at = ? WHERE id = ?""")
                     .params(f.kind(), f.name(), f.registrationNumber(), f.addressLine(), f.city(), f.phone(),
-                            f.specialtyIds().toArray(UUID[]::new), f.adminName(), f.adminEmail(), f.adminWhatsapp(),
+                            f.specialtyIds().toArray(UUID[]::new), json.writeValueAsString(f.doctors()), f.adminName(), f.adminEmail(), f.adminWhatsapp(),
                             next.name(), Timestamp.from(time.now().plus(LINK_LIFE)), Timestamp.from(time.now()), r.id())
                     .update();
         } catch (DuplicateKeyException e) {
@@ -190,7 +196,20 @@ public class OnboardingService {
                 INSERT INTO specialty (clinic_id, name, catalogue_id)
                 SELECT ?, name, id FROM specialty_catalogue WHERE id = ANY (?)""")
                 .params(clinic, f.specialtyIds().toArray(UUID[]::new)).update();
+        addDoctors(clinic, f);
         return clinic;
+    }
+
+    /** The doctors from the request exist from the first day; the administrator gives them hours, and a sign-in if wanted. */
+    private void addDoctors(UUID clinic, Form f) {
+        for (DoctorLine d : f.doctors()) {
+            jdbc.sql("""
+                    INSERT INTO doctor (clinic_id, specialty_id, default_location_id, display_name, registration_number)
+                    VALUES (:clinic, (SELECT id FROM specialty WHERE clinic_id = :clinic AND catalogue_id = CAST(:specialty AS uuid)),
+                      (SELECT id FROM location WHERE clinic_id = :clinic), :name, :number)""")
+                    .param("clinic", clinic).param("specialty", d.specialtyId()).param("name", d.name())
+                    .param("number", d.registrationNumber()).update();
+        }
     }
 
     /** For a lost or expired link, and for a forgotten administrator password. The old link stops working. */
@@ -247,11 +266,12 @@ public class OnboardingService {
     private static final String SELECT = """
             SELECT id, status, decision_note, kind, name, registration_number, address_line, city, phone, specialty_ids,
               admin_name, admin_email, admin_whatsapp, password_set_at, created_at, decided_at, link_expires_at, version,
-              clinic_id, admin_user_id FROM clinic_request""";
+              clinic_id, admin_user_id, doctors::text FROM clinic_request""";
 
-    private static Row row(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private Row row(java.sql.ResultSet rs) throws java.sql.SQLException {
         Form f = new Form(rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8),
-                rs.getString(9), List.of((UUID[]) rs.getArray(10).getArray()), rs.getString(11), rs.getString(12),
+                rs.getString(9), List.of((UUID[]) rs.getArray(10).getArray()),
+                List.of(json.readValue(rs.getString(21), DoctorLine[].class)), rs.getString(11), rs.getString(12),
                 rs.getString(13));
         return new Row(rs.getObject(1, UUID.class), RequestState.valueOf(rs.getString(2)), rs.getString(3), f,
                 rs.getTimestamp(14) != null, rs.getTimestamp(15).toInstant(),
@@ -297,9 +317,32 @@ public class OnboardingService {
     private Form clean(Form f) {
         List<UUID> ids = f.specialtyIds().stream().distinct().toList();
         if (names(ids).size() != ids.size()) throw ApiException.invalid("specialtyIds", "unknown specialty");
+        if ("MULTI_SPECIALTY".equals(f.kind()) && ids.size() < 2) {
+            throw ApiException.invalid("specialtyIds", "choose every specialty you offer, at least two");
+        }
+        List<DoctorLine> doctors = new java.util.ArrayList<>();
+        for (int i = 0; i < f.doctors().size(); i++) {
+            DoctorLine d = f.doctors().get(i);
+            // with one specialty there is nothing to choose; with none there is nothing to set
+            UUID specialty = d.specialtyId() == null && ids.size() == 1 ? ids.getFirst() : d.specialtyId();
+            if (specialty == null ? !ids.isEmpty() : !ids.contains(specialty)) {
+                throw ApiException.invalid("doctors[" + i + "].specialtyId", "choose one of your specialties");
+            }
+            String number = d.registrationNumber().trim();
+            if (doctors.stream().anyMatch(x -> x.registrationNumber().equalsIgnoreCase(number))) {
+                throw ApiException.invalid("doctors[" + i + "].registrationNumber", "this number is already in the list");
+            }
+            doctors.add(new DoctorLine(withTitle(d.name()), number, specialty));
+        }
         return new Form(f.kind(), f.name().trim(), f.registrationNumber().trim(), f.addressLine().trim(), f.city().trim(),
-                f.phone().trim(), ids, f.adminName().trim(), f.adminEmail().trim().toLowerCase(Locale.ROOT),
+                f.phone().trim(), ids, List.copyOf(doctors), f.adminName().trim(), f.adminEmail().trim().toLowerCase(Locale.ROOT),
                 PhoneNumber.parse("adminWhatsapp", f.adminWhatsapp()).value());
+    }
+
+    /** Doctors are shown as "Dr Rao" everywhere, however the name was typed. */
+    private static String withTitle(String typed) {
+        String name = typed.trim().replaceAll("\\s+", " ").replaceFirst("(?i)^(dr\\.?|doctor) ", "");
+        return "Dr " + name;
     }
 
     private void event(UUID actorId, UUID id, UUID clinicId, String event, RequestState from, RequestState to, String reason) {
