@@ -1,4 +1,4 @@
-import { CLINIC_TABS } from './ClinicSetup';
+import { SETTINGS_TABS } from './ClinicSetup';
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
@@ -40,8 +40,8 @@ export function Ops() {
 
   return (
     <>
-      <PageHeader tight title="Clinic" />
-      <SectionTabs items={CLINIC_TABS} />
+      <PageHeader tight title="Settings" />
+      <SectionTabs items={SETTINGS_TABS} />
       {ops.isLoading && <Loading />}
       <ErrorNote error={ops.error ?? act.error ?? all.error} />
       {o && (

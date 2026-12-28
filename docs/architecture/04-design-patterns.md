@@ -99,3 +99,9 @@ Writing "send this message" or "run the next recovery step" as a row in the same
 
 ## Server-Sent Events as hints
 `LiveHub` keeps one `SseEmitter` per open screen and, **after commit**, sends a tiny hint ("APPOINTMENT changed"). The browser never trusts the hint's data: `useLiveUpdates` invalidates the matching TanStack Query caches and re-reads the authoritative API. After a disconnect it refreshes everything, so a missed hint costs one refetch, never a wrong screen. See [ADR 0009](adr/0009-sse-hints-not-state.md).
+
+## Strategy enum
+`CancelReason` keeps what follows from each reason (final state, offer the time again or not, tell the patient or not) beside the reason itself. `VisitTransitionService` has no `if` per reason; a new one is one more constant. `FileKind` does the same for report files: first bytes, content type and extension.
+
+## Reuse by narrow seam
+`StaffRefillService` and the automatic engine share everything except who chooses. `RecoveryCoordinator.offer` is the one place that reserves a time and writes the question, so a person's choice cannot skip a rule the engine obeys.

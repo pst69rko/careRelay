@@ -55,6 +55,14 @@ export function todayIst(): string {
   return istDate(serverNow());
 }
 
+export const addMinutes = (iso: string, n: number) => new Date(new Date(iso).getTime() + n * 60_000);
+
+/** Minutes since midnight, clinic time; a time that ends at midnight counts as the end of the day. */
+export function minuteOf(iso: string, end = false): number {
+  const m = Number(timeIst(iso).slice(0, 2)) * 60 + Number(timeIst(iso).slice(3));
+  return end && m === 0 ? 1440 : m;
+}
+
 /** Adds whole days to a clinic-local date. */
 export function addDays(date: string, n: number): string {
   const d = new Date(date + 'T00:00:00Z');
@@ -62,6 +70,11 @@ export function addDays(date: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+
+export function greeting(): string {
+  const hour = Math.floor(minuteOf(serverNow().toISOString()) / 60);
+  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+}
 
 /** "today at 11:30", "tomorrow at 09:00" or "on Monday 14 June at 09:30" */
 export function relativeWhen(iso: string): string {

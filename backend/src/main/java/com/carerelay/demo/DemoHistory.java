@@ -1,6 +1,9 @@
 package com.carerelay.demo;
 
+import com.carerelay.common.security.Actor;
+import com.carerelay.common.security.Role;
 import com.carerelay.common.time.ClinicTime;
+import com.carerelay.documents.ReportFileService;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.DayOfWeek;
@@ -12,29 +15,34 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-/** Past visits with purposes and bills, so a patient's history has something to show in the demo. */
+/** Past visits with purposes, bills and reports, so a patient's history has something to show in the demo. */
 @Component
 @ConditionalOnProperty(prefix = "carerelay.demo", name = "enabled", havingValue = "true")
 class DemoHistory {
     private final JdbcClient jdbc;
     private final ClinicTime time;
+    private final ReportFileService reports;
 
-    DemoHistory(JdbcClient jdbc, ClinicTime time) {
+    DemoHistory(JdbcClient jdbc, ClinicTime time, ReportFileService reports) {
+        this.reports = reports;
         this.jdbc = jdbc;
         this.time = time;
     }
 
-    /** @param paid null when the visit has no bill */
-    private record Past(String alias, String doctor, int daysAgo, int hour, String purpose, String charge, String paid) {}
+    /** @param paid null when the visit has no bill
+     *  @param reports the names of the papers added to the visit */
+    private record Past(String alias, String doctor, int daysAgo, int hour, String purpose, String charge, String paid, String... reports) {}
 
     private static final List<Past> PAST = List.of(
             new Past("P001", "Dr Rao", 180, 9, "Fever for three days", "500.00", "500.00"),
-            new Past("P001", "Dr Rao", 95, 11, "Blood pressure check", "500.00", "500.00"),
-            new Past("P001", "Dr Iyer", 40, 15, "Skin rash on the arm", "700.00", "300.00"),
-            new Past("P002", "Dr Rao", 60, 9, "Back pain", "500.00", "500.00"),
+            new Past("P001", "Dr Rao", 95, 11, "Blood pressure check", "500.00", "500.00", "Blood test", "ECG"),
+            new Past("P001", "Dr Iyer", 40, 15, "Skin rash on the arm", "700.00", "300.00", "Skin allergy test"),
+            new Past("P002", "Dr Rao", 60, 9, "Back pain", "500.00", "500.00", "X-ray, lower back"),
             new Past("P002", "Dr Rao", 21, 14, "Back pain, follow-up", "400.00", "0"),
             new Past("P003", "Dr Iyer", 33, 11, "Acne treatment", "700.00", "700.00"),
-            new Past("P004", "Dr Rao", 12, 16, "Annual check-up", "900.00", null));
+            new Past("P004", "Dr Rao", 12, 16, "Annual check-up", "900.00", null, "Blood test"),
+            new Past("P009", "Dr Bose", 28, 11, "Knee pain", "800.00", "800.00", "X-ray, left knee"),
+            new Past("P011", "Dr Thomas", 90, 9, "Vaccination", "600.00", "600.00", "Vaccination record"));
 
     void seed(UUID clinic) {
         UUID admin = jdbc.sql("SELECT id FROM user_account WHERE clinic_id = ? AND role = 'ADMIN' ORDER BY created_at LIMIT 1")
@@ -60,7 +68,13 @@ class DemoHistory {
                     .param("c", clinic).param("alias", p.alias()).param("doctor", p.doctor()).param("from", from)
                     .param("to", to).param("ref", "CR-DEMO-%02d".formatted(++n)).param("admin", admin)
                     .param("purpose", p.purpose()).query(UUID.class).optional().orElse(null);
-            if (visit != null && p.paid() != null) bill(clinic, visit, admin, to, p);
+            if (visit == null) continue;
+            if (p.paid() != null) bill(clinic, visit, admin, to, p);
+            for (String name : p.reports()) {
+                reports.add(new Actor(admin, clinic, Role.ADMIN, "demo", null, null), visit, name, SamplePdf.of(name,
+                        List.of("Sample report from the CareRelay demo. The patient and the values are not real.", "",
+                                "Visit: " + p.purpose() + ", " + p.doctor(), "Date: " + day, "", "Result: within the normal range.")));
+            }
         }
     }
 

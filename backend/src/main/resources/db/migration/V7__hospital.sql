@@ -13,6 +13,8 @@ ALTER TABLE doctor
   ALTER COLUMN specialty_id DROP NOT NULL,          -- a small clinic may have no specialties at all
   ADD COLUMN registration_number text;
 
+ALTER TABLE user_account ADD COLUMN full_name text;  -- staff, for the greeting on their home page
+
 -- ---- longer visits: neighbouring times joined into one (ADR 0014) ----------------------------------------------
 ALTER TABLE slot
   ADD COLUMN own_end_at timestamptz,                -- the published end, kept while this time is joined with the next ones

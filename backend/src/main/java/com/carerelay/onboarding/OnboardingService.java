@@ -172,7 +172,7 @@ public class OnboardingService {
         UUID adminId = null;
         if (next == RequestState.APPROVED) {
             clinicId = createClinic(r.form());
-            adminId = accounts.createStaff(clinicId, r.form().adminEmail(), Role.ADMIN);
+            adminId = accounts.createStaff(clinicId, r.form().adminEmail(), r.form().adminName(), Role.ADMIN);
         }
         jdbc.sql("""
                 UPDATE clinic_request SET status = ?, decision_note = ?, decided_by = ?, decided_at = ?, clinic_id = ?,

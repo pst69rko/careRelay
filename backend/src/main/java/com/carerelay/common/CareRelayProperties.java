@@ -14,7 +14,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("carerelay")
 public record CareRelayProperties(
         @DefaultValue("Asia/Kolkata") ZoneId clinicZone,
-        @DefaultValue("CareRelay Demo Clinic") String defaultClinicName,
+        @DefaultValue("Riverside Hospital") String defaultClinicName,
         @DefaultValue("28") int horizonDays,
         @DefaultValue("30") int defaultDurationMinutes,
         @DefaultValue("20m") Duration bookingCutoff,

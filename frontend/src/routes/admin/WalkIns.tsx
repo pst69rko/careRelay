@@ -8,7 +8,7 @@ import { PatientPicker, isComplete, useSavedPatient, type PatientChoice } from '
 import { say } from '../../components/toast';
 import { Empty, ErrorNote, Loading, PageHeader, Pick, Popup, Row, Rows, Status, TimePill, display, errorText } from '../../components/ui';
 import { timeIst, todayIst } from '../../time/ist';
-import { DeskTabs } from './Board';
+import { DeskTabs } from './DeskTabs';
 
 /** /admin/walkins (F44, P1): arrivals without a booking, in order. Giving a time uses a normal hold and confirm. */
 export function WalkIns() {

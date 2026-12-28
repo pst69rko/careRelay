@@ -17,6 +17,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpHeaders;
@@ -73,7 +74,7 @@ public class SessionController {
 
     public record LoginRequest(@NotBlank String login, @NotBlank String password, UUID clinicId) {}
 
-    public record MeResponse(UUID userId, String role, UUID clinicId, String clinicName, String login,
+    public record MeResponse(UUID userId, String role, UUID clinicId, String clinicName, String clinicCity, String login,
                              Map<String, Object> profile, OffsetDateTime serverNow) {}
 
     /** OAuth2-style token response (RFC 6749 section 5.1 field names) plus the signed-in user. */
@@ -166,8 +167,10 @@ public class SessionController {
     }
 
     private MeResponse me(Actor a) {
-        String clinicName = a.clinicId() == null ? "CareRelay" : jdbc.sql("SELECT name FROM clinic WHERE id = ?").param(a.clinicId())
-                .query(String.class).single();
+        record Clinic(String name, String city) {}
+        Clinic clinic = a.clinicId() == null ? new Clinic("CareRelay", null)
+                : jdbc.sql("SELECT name, city FROM clinic WHERE id = ?").param(a.clinicId())
+                        .query((rs, n) -> new Clinic(rs.getString(1), rs.getString(2))).single();
         Map<String, Object> profile = Map.of();
         if (a.patientId() != null) {
             profile = jdbc.sql("SELECT id, display_name, default_channel FROM patient WHERE id = ?").param(a.patientId())
@@ -178,11 +181,17 @@ public class SessionController {
             profile = jdbc.sql("""
                     SELECT d.id, d.display_name, s.name FROM doctor d LEFT JOIN specialty s ON s.id = d.specialty_id
                     WHERE d.id = ?""").param(a.doctorId())
-                    .query((rs, n) -> Map.<String, Object>of("doctorId", rs.getObject(1, UUID.class),
-                            "displayName", rs.getString(2), "specialty", rs.getString(3)))
-                    .single();
+                    .query((rs, n) -> {
+                        Map<String, Object> p = new HashMap<>(Map.of("doctorId", rs.getObject(1, UUID.class),
+                                "displayName", rs.getString(2)));
+                        if (rs.getString(3) != null) p.put("specialty", rs.getString(3)); // a small clinic may have none
+                        return p;
+                    }).single();
+        } else {
+            profile = jdbc.sql("SELECT full_name FROM user_account WHERE id = ? AND full_name IS NOT NULL").param(a.userId())
+                    .query((rs, n) -> Map.<String, Object>of("displayName", rs.getString(1))).optional().orElse(profile);
         }
-        return new MeResponse(a.userId(), a.role().name(), a.clinicId(), clinicName, a.login(), profile,
+        return new MeResponse(a.userId(), a.role().name(), a.clinicId(), clinic.name(), clinic.city(), a.login(), profile,
                 time.serverNow());
     }
 }

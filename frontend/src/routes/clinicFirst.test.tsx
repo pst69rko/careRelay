@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -29,15 +29,27 @@ const as = (me: Me | null) => http.get('/api/v1/me', () => (me ? HttpResponse.js
 describe('Public search', () => {
   it('lets a visitor search and shows the clinic, but no booking when the patient app is off', async () => {
     const asked: string[] = [];
-    server.use(as(null), http.get('/api/v1/public/config', () => HttpResponse.json({ patientApp: false })), http.get('/api/v1/public/cities', () => HttpResponse.json(['Pune'])),
+    server.use(as(null), http.get('/api/v1/public/config', () => HttpResponse.json({ patientApp: false, publicSearch: true })), http.get('/api/v1/public/cities', () => HttpResponse.json(['Pune'])),
       http.get('/api/v1/public/search', ({ request }) => { asked.push(new URL(request.url).searchParams.get('q')!); return HttpResponse.json({ clinics: [], doctors: [HIT] }); }));
-    renderAt('/');
+    renderAt('/search');
     await userEvent.type(await screen.findByRole('textbox', { name: /Specialty, clinic/ }), 'bone doctor');
     await waitFor(() => expect(asked).toContain('bone doctor'));
     expect(asked.length).toBeLessThan(4); // not one request for every letter
     expect(screen.getByRole('link', { name: 'Riverside Hospital' })).toHaveAttribute('href', '/clinics/c1');
     expect(screen.getByRole('link', { name: /Call Riverside Hospital/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Book/ })).not.toBeInTheDocument();
+  });
+
+  it('is the home page of a patient, and closes without closing the patient app', async () => {
+    server.use(http.get('/api/v1/appointments', () => HttpResponse.json([])));
+    const home = renderAt('/');
+    expect(await screen.findByRole('heading', { name: 'Find a doctor' })).toBeInTheDocument();
+    expect(home.state.location.pathname).toBe('/search');
+    cleanup();
+    server.use(http.get('/api/v1/public/config', () => HttpResponse.json({ patientApp: true, publicSearch: false })), http.get('/api/v1/offers', () => HttpResponse.json([])));
+    const router = renderAt('/search');
+    expect(await screen.findByRole('heading', { name: 'My visits' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/visits');
   });
 
   it('offers booking only at the own clinic', () => {
@@ -50,17 +62,21 @@ describe('Public search', () => {
 });
 
 describe('Booking for a patient', () => {
-  it('adds a new patient with a WhatsApp number and books with the reason', async () => {
+  it('asks for the length first, then books a new patient with the reason', async () => {
     const sent: Record<string, unknown> = {};
+    const lengths: string[] = [];
     server.use(as(ADMIN), http.get('/api/v1/admin/patients', () => HttpResponse.json([])),
-      http.get('/api/v1/slots', () => HttpResponse.json({ items: [{ id: 'a', startAt: '2027-06-14T09:00:00+05:30', endAt: '2027-06-14T09:30:00+05:30', durationMinutes: 30, doctorId: 'd1',
-        doctorName: 'Dr Rao', specialty: 'General Medicine', location: 'Clinic A' }], nextCursor: null, serverNow: now })),
+      http.get('/api/v1/slots', ({ request }) => { lengths.push(new URL(request.url).searchParams.get('minutes')!); return HttpResponse.json({ items: [{ id: 'a', startAt: '2027-06-14T09:00:00+05:30',
+        endAt: '2027-06-14T10:00:00+05:30', durationMinutes: 60, doctorId: 'd1', doctorName: 'Dr Rao', specialty: 'General Medicine', location: 'Clinic A' }], nextCursor: null, serverNow: now }); }),
       http.post('/api/v1/admin/patients', async ({ request }) => { sent.patient = await request.json(); return HttpResponse.json(ASHA); }),
       http.post('/api/v1/admin/bookings', async ({ request }) => { sent.booking = await request.json(); return HttpResponse.json({ appointmentId: 'v1' }, { status: 201 }); }),
       http.get('/api/v1/admin/board', () => HttpResponse.json({ date: '2027-06-14', doctors: [], openTasks: 0, openCases: 0, reviewVacancies: 0, activeHolds: 0, serverNow: now })),
       http.get('/api/v1/admin/walkins', () => HttpResponse.json({ items: [], serverNow: now })));
-    const router = renderAt('/find');
-    await userEvent.click(await screen.findByRole('button', { name: /09:00 IST with Dr Rao/ }));
+    renderAt('/admin/bookings?date=2027-06-14');
+    await userEvent.click(await screen.findByRole('button', { name: 'See times of Dr Rao' })); // one specialty, so it starts with the doctors
+    await userEvent.click(await screen.findByRole('button', { name: '1 hour' }));
+    await waitFor(() => expect(lengths.at(-1)).toBe('60'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Book 09:00 to 10:00 with Dr Rao' }));
     const panel = await screen.findByRole('dialog', { name: 'Monday 14 June, 09:00' });
     const book = within(panel).getByRole('button', { name: 'Book this visit' });
     await userEvent.click(within(panel).getByRole('button', { name: 'Add a new patient' }));
@@ -70,10 +86,9 @@ describe('Booking for a patient', () => {
     await userEvent.type(within(panel).getByLabelText(/WhatsApp number/), '98765 43210');
     await userEvent.click(within(panel).getByRole('checkbox'));
     await userEvent.click(book);
-    await waitFor(() => expect(sent.booking).toEqual({ slotId: 'a', patientId: 'p9', purpose: 'Knee pain' }));
+    await waitFor(() => expect(sent.booking).toEqual({ slotId: 'a', minutes: 60, patientId: 'p9', purpose: 'Knee pain' }));
     expect(sent.patient).toEqual({ fullName: 'Asha Patil', whatsappNumber: '98765 43210', consent: true });
     expect(await screen.findByText('Booked. Asha Patil gets a WhatsApp message.')).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/admin/board');
   });
 });
 
@@ -97,7 +112,7 @@ describe('A patient’s page', () => {
 });
 
 describe('Joining CareRelay', () => {
-  const form = { kind: 'CLINIC', name: 'Lakeview', registrationNumber: 'R1', addressLine: '3 Road', city: 'Pune', phone: '020', specialtyIds: ['s1'], adminName: 'Meera', adminEmail: 'meera@lake.example', adminWhatsapp: '+91' };
+  const form = { kind: 'CLINIC', name: 'Lakeview', registrationNumber: 'R1', addressLine: '3 Road', city: 'Pune', phone: '020', specialtyIds: ['s1'], doctors: [{ name: 'Dr Joshi', registrationNumber: 'MMC-9', specialtyId: 's1' }], adminName: 'Meera', adminEmail: 'meera@lake.example', adminWhatsapp: '+91' };
   const status = (s: string, more = {}) => http.get('/api/v1/public/clinic-requests/tok', () => HttpResponse.json({ status: s, note: null, form, specialties: ['Dermatology'], passwordSet: false, submittedAt: now, ...more }));
 
   it('shows the question from CareRelay above the filled-in form', async () => {
@@ -105,6 +120,7 @@ describe('Joining CareRelay', () => {
     renderAt('/clinic-request/tok');
     expect(await screen.findByText('Please send the new number')).toBeInTheDocument();
     expect(screen.getByLabelText(/Clinic name/)).toHaveValue('Lakeview');
+    expect(screen.getByRole('textbox', { name: /^Doctor/ })).toHaveValue('Dr Joshi');
   });
 
   it('asks an approved clinic for a password', async () => {

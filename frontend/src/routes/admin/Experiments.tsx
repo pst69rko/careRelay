@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Box, Button, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
-import { CLINIC_TABS } from './ClinicSetup';
+import { SETTINGS_TABS } from './ClinicSetup';
 import { api } from '../../api/client';
 import type { Experiment } from '../../api/types';
 import { useAction } from '../../api/useAction';
@@ -22,9 +22,9 @@ export function Experiments() {
   const latest = run.data ?? list.data?.[0];
   return (
     <>
-      <PageHeader tight title="Clinic" actions={<Button variant="contained" disabled={run.isPending} onClick={() => run.mutate({ path: '/admin/experiments' })}>
+      <PageHeader tight title="Settings" actions={<Button variant="contained" disabled={run.isPending} onClick={() => run.mutate({ path: '/admin/experiments' })}>
         {run.isPending ? 'Running' : latest ? 'Run again' : 'Run the simulation'}</Button>} />
-      <SectionTabs items={CLINIC_TABS} />
+      <SectionTabs items={SETTINGS_TABS} />
       <Typography variant="h2" sx={{ fontSize: 32, maxWidth: '24ch' }}>Which way of refilling cancelled times works best?</Typography>
       <Typography color="textSecondary" sx={{ mt: 1.5, maxWidth: '62ch', fontSize: 17 }}>
         Made-up data only. The same cancellations are replayed three ways{latest && `, over ${latest.params.days} days and ${latest.params.seeds} runs`}. Bars show the lowest and highest run.

@@ -200,13 +200,13 @@ public class ScheduleService {
                 SlotGenerator.candidates(rules, closures, today, props.horizonDays(), time.zone(), now);
         List<SlotGenerator.Existing> existing = jdbc.sql("""
                 SELECT id, start_at, end_at, location_id, status FROM slot
-                WHERE doctor_id = ? AND status <> 'RETIRED' AND start_at >= ? AND start_at < ?""")
+                WHERE doctor_id = ? AND status <> 'RETIRED' AND end_at > ? AND start_at < ?""")
                 .params(d.id(), Timestamp.from(now), Timestamp.from(horizonEnd))
                 .query((rs, n) -> new SlotGenerator.Existing(rs.getObject(1, UUID.class),
                         rs.getTimestamp(2).toInstant(), rs.getTimestamp(3).toInstant(),
                         rs.getObject(4, UUID.class), rs.getString(5)))
                 .list();
-        return SlotGenerator.diff(candidates, existing);
+        return SlotGenerator.diff(candidates, existing, now);
     }
 
     /** Retire first, then insert, so a replacement never collides with the row it replaces. */

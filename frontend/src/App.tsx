@@ -16,9 +16,10 @@ import { ProposalPage } from './routes/patient/ProposalPage';
 import { DoctorToday } from './routes/doctor/DoctorToday';
 import { BlockTime } from './routes/doctor/BlockTime';
 import { Board } from './routes/admin/Board';
+import { Bookings } from './routes/admin/Bookings';
+import { AdminHome } from './routes/admin/AdminHome';
 import { Tasks } from './routes/admin/Tasks';
 import { Cases } from './routes/admin/Cases';
-import { Vacancies } from './routes/admin/Vacancies';
 import { Reports } from './routes/admin/Reports';
 import { Ops } from './routes/admin/Ops';
 import { WalkIns } from './routes/admin/WalkIns';
@@ -36,7 +37,7 @@ import { useMe, homeFor } from './auth/useMe';
 function Home() {
   const { data: me, isLoading } = useMe();
   if (isLoading) return null;
-  return <Navigate to={me ? homeFor(me.role) : '/search'} replace />;
+  return <Navigate to={me ? homeFor(me.role) : '/login'} replace />;
 }
 
 export const routes = [
@@ -79,16 +80,20 @@ export const routes = [
       {
         element: <RequireRole roles={['ADMIN']} />,
         children: [
+          { path: '/admin/home', element: <AdminHome /> },
           { path: '/admin/board', element: <Board /> },
+          { path: '/admin/bookings', element: <Bookings /> },
           { path: '/admin/patients', element: <Patients /> },
           { path: '/admin/patients/:id', element: <PatientPage /> },
           { path: '/admin/whatsapp', element: <WhatsApp /> },
           { path: '/admin/whatsapp/:patientId', element: <WhatsApp /> },
           { path: '/admin/tasks', element: <Tasks /> },
           { path: '/admin/cases', element: <Cases /> },
-          { path: '/admin/vacancies', element: <Vacancies /> },
-          { path: '/admin/absences', element: <BlockTime /> },
-          { path: '/admin/schedules', element: <DoctorSchedule /> },
+          { path: '/admin/hours', element: <BlockTime /> },
+          // addresses of earlier versions, still in old messages and bookmarks
+          { path: '/admin/vacancies', element: <Navigate to="/admin/board" replace /> },
+          { path: '/admin/absences', element: <Navigate to="/admin/hours" replace /> },
+          { path: '/admin/schedules', element: <Navigate to="/admin/bookings" replace /> },
           { path: '/admin/walkins', element: <WalkIns /> },
           { path: '/admin/reports', element: <Reports /> },
           { path: '/admin/experiments', element: <Experiments /> },

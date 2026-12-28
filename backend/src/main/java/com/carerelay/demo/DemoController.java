@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -35,9 +36,11 @@ public class DemoController {
     private final SlotGenerationJob generation;
     private final CareRelayProperties props;
     private final DemoHistory history;
+    private final DemoDay day;
 
     public DemoController(Clock clock, JdbcClient jdbc, TransactionTemplate tx, SlotGenerationJob generation,
-                          CareRelayProperties props, DemoHistory history) {
+                          CareRelayProperties props, DemoHistory history, DemoDay day) {
+        this.day = day;
         this.history = history;
         this.props = props;
         this.clock = clock;
@@ -84,10 +87,11 @@ public class DemoController {
 
     /**
      * Workspace reset (spec 17): removes every operational row of the caller's demo clinic in foreign-key order,
-     * keeps accounts, doctors and schedules, then regenerates slots. Refused for a non-demo clinic.
+     * keeps accounts, doctors and schedules, then fills in the sample history and day again.
+     * With {@code keepClock} the sample day is the one the demo clock shows. Refused for a non-demo clinic.
      */
     @PostMapping("/api/v1/demo/reset")
-    public ResetResult reset() {
+    public ResetResult reset(@RequestParam(defaultValue = "false") boolean keepClock) {
         Actor actor = CurrentActor.require();
         UUID c = actor.clinicId();
         boolean demo = jdbc.sql("SELECT is_demo FROM clinic WHERE id = ?").param(c).query(Boolean.class).single();
@@ -101,6 +105,7 @@ public class DemoController {
                 "DELETE FROM call_task WHERE clinic_id = :c",
                 "DELETE FROM whatsapp_inbound WHERE clinic_id = :c",
                 "DELETE FROM whatsapp_message WHERE clinic_id = :c",
+                "DELETE FROM visit_report WHERE clinic_id = :c",
                 "DELETE FROM bill_payment WHERE clinic_id = :c",
                 "DELETE FROM bill_item WHERE clinic_id = :c",
                 "DELETE FROM bill WHERE clinic_id = :c",
@@ -123,9 +128,12 @@ public class DemoController {
                 "DELETE FROM slot WHERE clinic_id = :c",
             };
             for (String sql : steps) jdbc.sql(sql).param("c", c).update();
-            if (clock instanceof OffsetClock adjustable) adjustable.reset();
+            if (!keepClock && clock instanceof OffsetClock adjustable) adjustable.reset();
             history.seed(c);
+            day.past(c);
         });
-        return new ResetResult(generation.runAll());
+        int slots = generation.runAll();
+        day.ahead(c);
+        return new ResetResult(slots);
     }
 }

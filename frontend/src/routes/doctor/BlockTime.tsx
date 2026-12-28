@@ -10,7 +10,8 @@ import { say } from '../../components/toast';
 import { ErrorNote, PageHeader, Pick, Row, Rows, SectionTabs, TableBox, TimePick, errorText } from '../../components/ui';
 import { addDays, istDate, shortDay, shortWhen, timeIst, todayIst } from '../../time/ist';
 import { ABSENCE_REASONS, reasonWord } from '../../words';
-import { SCHEDULE_TABS } from '../DoctorSchedule';
+import { WeeklyHours } from '../../schedule/WeeklyHours';
+import { SETTINGS_TABS } from '../admin/ClinicSetup';
 
 const DAY_START = '00:00';
 const DAY_END = '23:59';
@@ -62,9 +63,15 @@ export function BlockTime() {
 
   return (
     <>
-      <PageHeader tight title={isAdmin ? 'Schedules' : 'Time off'}
+      <PageHeader tight title={isAdmin ? 'Settings' : 'Time off'}
         intro={!isAdmin && 'Blocked times leave search at once. Booked visits are never cancelled silently: the front desk finds each patient a new time.'} />
-      {isAdmin && <SectionTabs items={SCHEDULE_TABS} />}
+      {isAdmin && <>
+        <SectionTabs items={SETTINGS_TABS} />
+        <Box component="section" sx={{ mb: 9 }}>
+          <Typography variant="h2" sx={{ mb: 1.5 }}>Weekly hours</Typography>
+          <Rows label="Weekly hours">{doctors.data?.filter((d) => d.active).map((d) => <Row key={d.id} sx={{ py: 1.75 }}><WeeklyHours doctorId={d.id} name={d.displayName} /></Row>)}</Rows>
+        </Box>
+      </>}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '1fr 1fr' }, gap: '56px 72px', mt: isAdmin ? 0 : 6 }}>
         <Box component="section">
           <Typography variant="h2">Block a period</Typography>
@@ -100,7 +107,7 @@ export function BlockTime() {
               )}
               {p.activeSessions.length > 0 && (
                 <Alert severity="warning" sx={{ mt: 2.5 }}>
-                  {plural(p.activeSessions.length, 'patient is', 'patients are')} checked in or being seen in this period. Finish those visits first.
+                  {plural(p.activeSessions.length, 'patient is', 'patients are')} being seen in this period. Complete those visits first.
                 </Alert>
               )}
               {create.isError && <Alert severity="error" sx={{ mt: 2.5 }}>{errorText(create.error)}</Alert>}

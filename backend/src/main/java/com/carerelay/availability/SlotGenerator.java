@@ -86,8 +86,8 @@ public final class SlotGenerator {
         return out;
     }
 
-    /** Compares candidates with existing non-retired future slots of one doctor in the same horizon. */
-    public static Plan diff(List<Candidate> candidates, List<Existing> existing) {
+    /** Compares candidates with the existing non-retired slots of one doctor that have not ended, in the same horizon. */
+    public static Plan diff(List<Candidate> candidates, List<Existing> existing, Instant now) {
         Map<Key, Existing> byKey = new HashMap<>();
         for (Existing e : existing) byKey.put(e.key(), e);
         Set<Key> wanted = new HashSet<>();
@@ -98,7 +98,10 @@ public final class SlotGenerator {
         List<Existing> kept = new ArrayList<>();
         int unchanged = 0;
         for (Existing e : existing) {
-            if (wanted.contains(e.key())) {
+            if (e.start().isBefore(now)) {
+                unchanged++;
+                kept.add(e); // going on now: no new hours can change it, and a long visit still covers later times
+            } else if (wanted.contains(e.key())) {
                 unchanged++;
             } else if (joined(e, candidates)) {
                 unchanged++;

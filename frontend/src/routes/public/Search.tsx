@@ -1,20 +1,25 @@
 import { useEffect, useState } from 'react';
-import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
+import { Link as RouterLink, Navigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Box, Button, InputBase, Link, Stack, Typography } from '@mui/material';
 import { api } from '../../api/client';
-import type { ClinicHit, DoctorHit, Me } from '../../api/types';
+import type { ClinicHit, DoctorHit, Me, Visit } from '../../api/types';
 import { useMe } from '../../auth/useMe';
+import { useConfig } from '../../api/useConfig';
+import { SpecialtyIcon } from '../../components/art';
 import { PublicPage, usePatientApp } from '../../components/PublicPage';
 import { Empty, ErrorNote, Hero, Loading, PageHeader, Pick, Row, Rows } from '../../components/ui';
-import { shortWhen } from '../../time/ist';
+import { relativeWhen, serverNow, shortWhen } from '../../time/ist';
 import { tokens } from '../../theme';
 import { KIND } from '../../words';
 
 const tel = (phone: string) => `tel:${phone.replace(/[^\d+]/g, '')}`;
 const place = (x: { addressLine: string | null; city: string | null }) => [x.addressLine, x.city].filter(Boolean).join(', ');
 
-/** /search: one box for a specialty, a clinic or hospital, or a doctor. Open to everyone. */
+/**
+ * /search: one box for a specialty, a clinic or hospital, or a doctor. It is the home page of a patient. Visitors reach
+ * it by its address, as long as the setting for it is on.
+ */
 export function Search() {
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
@@ -32,11 +37,15 @@ export function Search() {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typed]);
+  const { data: me } = useMe();
+  const config = useConfig();
   const found = useQuery({ queryKey: ['search', q, city], placeholderData: (old) => old,
     queryFn: () => api<{ clinics: ClinicHit[]; doctors: DoctorHit[] }>(`/public/search?${new URLSearchParams({ q, city })}`) });
 
+  if (config?.publicSearch === false) return <Navigate to={me?.role === 'PATIENT' ? '/visits' : '/'} replace />;
   return (
     <PublicPage>
+      {me?.role === 'PATIENT' && <NextVisit />}
       <Hero>
         <Typography variant="h1" sx={{ fontSize: { xs: 36, sm: 54 } }}>Find a doctor</Typography>
         <Box component="form" role="search" onSubmit={(e) => { e.preventDefault(); set('q', typed.trim()); }}
@@ -80,10 +89,24 @@ export function Search() {
   );
 }
 
+/** Someone with a visit coming up came for that as often as for a new doctor, so it is the first line. */
+function NextVisit() {
+  const upcoming = useQuery({ queryKey: ['visits', 'upcoming'], queryFn: () => api<Visit[]>('/appointments?scope=upcoming') });
+  const next = upcoming.data?.find((v) => !v.openCase);
+  if (!next) return null;
+  return (
+    <Stack direction="row" sx={{ mb: 3.5, px: 3.5, py: 1.75, gap: 2, flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', bgcolor: tokens.celadon2, borderRadius: '20px' }}>
+      <Typography>{new Date(next.startAt) <= serverNow() ? `Your visit with ${next.doctorName} is now.` : `Your next visit is ${relativeWhen(next.startAt)} with ${next.doctorName}.`}</Typography>
+      <Link component={RouterLink} to="/visits">See my visits</Link>
+    </Stack>
+  );
+}
+
 function DoctorRow({ d, atClinic }: { d: DoctorHit; atClinic?: boolean }) {
   return (
     <Row sx={{ alignItems: 'center' }}>
-      <Box sx={{ flex: '1 1 220px' }}>
+      <SpecialtyIcon name={d.specialty} />
+      <Box sx={{ flex: '1 1 200px' }}>
         <Typography variant="h3" sx={{ fontSize: 23 }}>{d.doctorName}</Typography>
         <Typography color="textSecondary">{d.specialty}</Typography>
       </Box>
@@ -105,7 +128,8 @@ function DoctorRow({ d, atClinic }: { d: DoctorHit; atClinic?: boolean }) {
  */
 export function waysToBook(me: Me | null | undefined, patientApp: boolean, d: { clinicId: string; doctorId: string }): { to: string; label: string } | null {
   if (me?.role === 'ADMIN' || me?.role === 'PATIENT') {
-    return me.clinicId === d.clinicId ? { to: `/find?doctorId=${d.doctorId}`, label: me.role === 'ADMIN' ? 'Book for a patient' : 'Book' } : null;
+    if (me.clinicId !== d.clinicId) return null;
+    return me.role === 'ADMIN' ? { to: `/admin/bookings?doctorId=${d.doctorId}`, label: 'Book for a patient' } : { to: `/find?doctorId=${d.doctorId}`, label: 'See times' };
   }
   return !me && patientApp ? { to: `/register?clinicId=${d.clinicId}`, label: 'Book online' } : null;
 }

@@ -40,7 +40,7 @@ springdoc:
 
 carerelay:
   clinic-zone: Asia/Kolkata
-  default-clinic-name: CareRelay Demo Clinic
+  default-clinic-name: Riverside Hospital
   horizon-days: 28
   default-duration-minutes: 30
   booking-cutoff: 20m

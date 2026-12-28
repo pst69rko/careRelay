@@ -17,3 +17,6 @@ An ADR records one significant decision: the context, the options considered, wh
 | [0011](0011-whatsapp-port-and-webhook.md) | WhatsApp behind a port, sent from the outbox, answered through a signed webhook | Accepted |
 | [0012](0012-clinic-onboarding-and-platform-admin.md) | Clinics join by request; a platform administrator approves | Accepted |
 | [0013](0013-patient-app-switch.md) | The patient app is one switch, not a branch of code | Accepted |
+| [0014](0014-longer-visits-by-joining-times.md) | A longer visit joins neighbouring times | Accepted |
+| [0015](0015-administrator-chooses-who-is-asked.md) | The administrator chooses who is asked about a cancelled time | Accepted |
+| [0016](0016-reports-in-the-database.md) | Visit reports are stored in PostgreSQL | Accepted |

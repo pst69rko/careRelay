@@ -90,7 +90,7 @@ The five open guesses are built with their proposed defaults and are plain setti
 
 - UI-1: Colours, type and shapes live in `frontend/src/theme.ts`. Rosewood means a deadline or an action that cannot be undone, and nothing else.
 - UI-2: A schedule page shows one day, with a calendar beside it (a pop-up field on phones). Every other date is chosen from a pop-up calendar. Grids of several days were removed as clutter.
-- UI-3: Reception's eleven menu entries became five, with tabs inside. All page addresses are unchanged, so old links and inbox messages still work.
+- UI-3: Reception's eleven menu entries became five (changed again by HO-6), with tabs inside. All page addresses are unchanged, so old links and inbox messages still work.
 - UI-4: Wording for every status and reason is in `frontend/src/words.ts`; raw enum names never reach the screen.
 - UI-5: The weekly hours editor uses the existing `PUT /doctors/{id}/schedule` and its preview, with If-Match. New hours start tomorrow or later unless the user picks today. The current rules are ended the day before, and saved holidays are sent back unchanged because the `PUT` replaces the whole set (W1-3).
 - UI-6: `GET /slots/days` (patient and reception) counts free times per clinic-local day, under the same rules as `GET /slots`. The search calendar uses it to show which days have times. It is the only API addition.
@@ -118,3 +118,28 @@ Asked for by Pratik on 28 December 2026. The clinic side leads; the patient modu
 - CF-4: Two patients can share one number (families do). Same name and same number is the same patient.
 - CF-5: The reason for a visit is never put in a message.
 - CF-6: On the demo, a number ending in 0000 behaves as "not on WhatsApp", to show how the call list takes over.
+
+## Hospital version (December 2026)
+
+Asked for by Pratik on 28 December 2026 with an approved mockup. How it works: [architecture/07-hospital.md](architecture/07-hospital.md).
+
+| Decision | Who decided |
+|---|---|
+| Multi-specialty hospitals; every doctor is listed before the request is sent | Pratik |
+| The administrator starts on a home page; bookings go specialty, doctor, time | Pratik |
+| The length of a visit is chosen first; only times that fit are shown | Pratik |
+| Three statuses: Scheduled, Completed, Cancelled | Pratik |
+| The administrator chooses who is asked about a cancelled time; only a yes on WhatsApp schedules it | Pratik |
+| Reminder one hour before; a message when a visit is completed | Pratik |
+| Reports on every past visit | Pratik |
+| Find a doctor is the patient's home page, with a switch of its own | The home page: Pratik. The separate switch: default built |
+
+Defaults built, not yet confirmed:
+
+- HO-1: "The doctor is not available" closes the time instead of offering it.
+- HO-2: The question waits up to two hours, never past the start. No answer can be asked again; a no cannot.
+- HO-3: Somebody added to a waiting list at the front desk waits 28 days. Morning is until 13:00, afternoon from 13:00.
+- HO-4: Reports are added by the administrator: PDF, JPG or PNG, up to 10 MB. The patient and the doctor of the visit can open them.
+- HO-5: "Did not come" is a reason to cancel, offered once the visit has started. No message is sent.
+- HO-6: The menu is Home, Front desk, Bookings, Patients, Settings. Freed times and Schedules are now part of Front desk and Bookings; old addresses redirect.
+- HO-7: The logo is a green cross. The red cross on white is a protected emblem.

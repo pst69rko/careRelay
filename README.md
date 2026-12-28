@@ -10,26 +10,26 @@ concepts and ADRs, with Mermaid diagrams) is in [docs/architecture](docs/archite
 
 ## What works
 
-**Anyone, without an account**
-- Search by specialty, clinic, hospital or doctor. It forgives typing errors and knows everyday words ("skin docter",
-  "bone doctor"). A doctor's result shows the clinic, the specialty and the next free time.
-- Ask for a clinic or hospital to join, and follow the request on a private link.
+**Clinics and hospitals join by request**
+- A clinic, a hospital or a multi-specialty hospital names its specialties and lists every doctor. The platform
+  administrator checks the request; on approval the doctors are already there.
 
-**Platform administrator**
-- Approves, declines or asks for more information; an approved clinic gets its own administrator account. Can suspend
-  and resume a clinic.
-
-**Hospital administrator** (front desk, patients, to do, schedules, clinic)
-- Books, moves and cancels for patients of their own clinic only. A name, a WhatsApp number and the reason for the visit
-  are required.
-- Each patient's page: upcoming and past visits, why they came, and their bills with payments and what is still due.
-- Waiting list by WhatsApp: when a visit is cancelled, the next patient gets *Accept* and *No thanks* buttons and 15
-  minutes to answer. Whoever cannot be reached appears on the call list with the text to read out.
+**Hospital administrator** (home, front desk, bookings, patients, settings)
+- Books specialty, then doctor, then length (half an hour, 1 hour, 1½ hours), and sees only the times that fit.
+- Front desk: the whole day on one time line, one row per doctor, with that doctor's own waiting list beside it.
+- Cancels any appointment, chooses someone from the waiting list, and WhatsApp asks them. Only a yes schedules the time.
+- Every appointment is Scheduled, Completed or Cancelled. Patients hear by WhatsApp when a visit is booked, moved, cancelled
+  or completed, and one hour before it.
+- Each patient's page: past visits with why they came, reports (PDF or photo) and bills.
 - WhatsApp is simulated on a phone inside the app. Sending real messages is a setting:
   [going live with WhatsApp](docs/architecture/06-whatsapp-go-live.md).
 
-**The patient app is one switch.** It is on now. `PATIENT_APP_ENABLED=false` turns it off at go-live: patients can no
-longer register or sign in, search stays open, and turning it back on restores everything.
+**Patients** start on *Find a doctor*: a specialty, a clinic, a hospital or a doctor. It forgives typing errors and knows
+everyday words ("skin docter", "bone doctor").
+
+**Switches for go-live.** `PATIENT_APP_ENABLED=false` stops patients from registering and signing in.
+`PUBLIC_SEARCH_ENABLED=false` closes *Find a doctor*; the two are independent. `RECOVERY_MODE=AUTOMATIC` lets the engine
+choose who is asked. More in [the hospital version](docs/architecture/07-hospital.md).
 
 The build spec's P0 (BR01-BR09) and P1 (BR10) also work end to end:
 
@@ -41,21 +41,17 @@ The build spec's P0 (BR01-BR09) and P1 (BR10) also work end to end:
   pause or leave.
 - Exclusive offers with a hard deadline: yes books (or moves) at once, no or silence passes it to the next person,
   and a late reply never touches the current appointment.
-- A private simulated inbox: confirmations, 24-hour reminders, cancellations, offers, disruption notices,
+- A private simulated inbox: confirmations, reminders one hour before, cancellations, offers, disruption notices,
   replacement proposals (accept or decline).
 
 **Doctors**
-- Today's list (start and complete visits), a schedule that shows one day beside a calendar, and time off with a
+- Today's list (mark visits completed), the patient's earlier visits and reports, a schedule that shows one day beside a calendar, and time off with a
   preview of the visits it affects.
 - Weekly hours: switch days on or off, set periods, breaks and visit length, and choose the first day. The effect on
   published times is shown while editing, and hours that would drop a booked time cannot be published.
 
 **Front desk details**
-- Front desk: the day as a time line, one row per doctor, coloured by state; check in, undo, no-show, left unseen;
-  book for a patient (both identities recorded).
 - Calls: phone offers with their deadline and call outcomes; late-cancel alerts; overdue reviews.
-- Freed times: the review queue for times freed by a move (30 minutes, then auto-published) and the recovery state of
-  every opening.
 - Disruption cases after a doctor absence: rebook (keeps the visit's history), send replacement proposals in bulk,
   or cancel with a recorded follow-up. Lifting an absence is refused while cases are open.
 - Walk-in queue, clinic report (utilisation, booking and attended recovery with numerators and denominators,
@@ -69,25 +65,25 @@ The build spec's P0 (BR01-BR09) and P1 (BR10) also work end to end:
   constraints back every invariant. Idempotency keys make retries safe. Live updates over Server-Sent Events.
 - The five open guesses (A-01 to A-05) are plain settings in `application.yml`, so changing one is a config change.
 
-| Search | Book for a patient | Patient page |
+| Administrator's home | Front desk | Choose who to ask |
 |---|---|---|
-| ![Search](docs/screenshots/30-search.png) | ![Book for a patient](docs/screenshots/31-book-for-patient.png) | ![Patient](docs/screenshots/32-patient.png) |
+| ![Home](docs/screenshots/36-home.png) | ![Front desk](docs/screenshots/12-board.png) | ![Choose](docs/screenshots/39-choose.png) |
 
-| WhatsApp offer | Bill | Clinic request |
+| Waiting for a yes | Bookings | Times of a doctor |
 |---|---|---|
-| ![WhatsApp](docs/screenshots/33-whatsapp-offer.png) | ![Bill](docs/screenshots/34-bill.png) | ![Request](docs/screenshots/35-clinic-request.png) |
+| ![Ask on WhatsApp](docs/screenshots/40-ask.png) | ![Bookings](docs/screenshots/37-bookings.png) | ![Times](docs/screenshots/38-times.png) |
 
-| Find a time | Hold a time | Exclusive offer |
+| Book for a patient | Patient page with reports | Bill |
 |---|---|---|
-| ![Find](docs/screenshots/02-find.png) | ![Hold](docs/screenshots/03-hold.png) | ![Offer](docs/screenshots/08-offer.png) |
+| ![Book](docs/screenshots/31-book-for-patient.png) | ![Patient](docs/screenshots/32-patient.png) | ![Bill](docs/screenshots/34-bill.png) |
 
-| Front desk | Schedule | Weekly hours |
+| Find a doctor | My visits | Hold a time |
 |---|---|---|
-| ![Board](docs/screenshots/12-board.png) | ![Schedule](docs/screenshots/09-schedule.png) | ![Weekly hours](docs/screenshots/10-weekly-hours.png) |
+| ![Search](docs/screenshots/30-search.png) | ![My visits](docs/screenshots/42-my-visits.png) | ![Hold](docs/screenshots/03-hold.png) |
 
-| Time off preview | Policy simulation | Staff booking |
+| Clinic request | Doctor's schedule | Weekly hours |
 |---|---|---|
-| ![Time off](docs/screenshots/11-doctor-block-preview.png) | ![Simulation](docs/screenshots/22-experiments.png) | ![Staff booking](docs/screenshots/24-staff-booked.png) |
+| ![Request](docs/screenshots/35-clinic-request.png) | ![Schedule](docs/screenshots/09-schedule.png) | ![Weekly hours](docs/screenshots/10-weekly-hours.png) |
 
 ## Versions
 
@@ -159,11 +155,11 @@ All demo accounts use the password you set in `CARERELAY_DEMO_PASSWORD`.
 | Sign-in | Role |
 |---|---|
 | `P001` to `P100` | Patients |
-| `rao` (Dr Rao, General Medicine), `iyer` (Dr Iyer, Dermatology) | Doctors: Mon-Fri 09:00-12:00 (break 10:00-10:30) and 14:00-17:00 |
-| `reception` | Hospital administrator of CareRelay Demo Clinic, Pune |
+| `rao`, `menon` (General Medicine), `iyer` (Dermatology), `bose` (Orthopedics), `thomas` (Pediatrics) | Doctors: Mon-Fri 09:00-12:00 (break 10:00-10:30) and 14:00-17:00 |
+| `reception` | Hospital administrator of Riverside Hospital, Pune (Anita Desai) |
 | `admin@sunrise.example` | Hospital administrator of Sunrise Hospital, Pune |
 | `admin@greenleaf.example` | Hospital administrator of Green Leaf Skin Clinic, Mumbai |
-| `platform@carerelay.example` | Platform administrator, with two requests waiting |
+| `platform@carerelay.example` | Platform administrator, with three requests waiting |
 
 You can also create a new patient account from *Sign in > Create patient account*. A WhatsApp number that ends in 0000
 behaves as "not on WhatsApp", to show the call list.

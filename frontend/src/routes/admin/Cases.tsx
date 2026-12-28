@@ -9,7 +9,7 @@ import { say } from '../../components/toast';
 import { Choices, ConfirmPopup, Empty, ErrorNote, Loading, PageHeader, Pick, Popup, Row, Rows, Segmented, Status, errorText } from '../../components/ui';
 import { shortWhen, dayAt } from '../../time/ist';
 import { CONTACT, FOLLOW_UP, labelOf, reasonWord } from '../../words';
-import { TodoTabs } from './Tasks';
+import { DeskTabs } from './DeskTabs';
 
 /**
  * /admin/cases (F34-F36, P1 proposals): one row per visit the clinic could not keep. Rebook it, suggest times in bulk,
@@ -33,10 +33,10 @@ export function Cases() {
 
   return (
     <>
-      <PageHeader tight title="To do" actions={status === 'OPEN' && items.length > 0 && (
+      <PageHeader tight title="Front desk" actions={status === 'OPEN' && items.length > 0 && (
         <Button variant="contained" disabled={suggest.isPending} onClick={() => suggest.mutate({ path: '/cases/proposals/preview', json: {} })}>Suggest new times</Button>
       )} />
-      <TodoTabs />
+      <DeskTabs />
       <Stack direction="row" sx={{ alignItems: 'center', columnGap: 3, flexWrap: 'wrap' }}>
         <Segmented label="Visits to rebook" value={status} onChange={setStatus}
           options={[['OPEN', counts ? `${counts.open} open` : 'Open'], ['RESOLVED', counts ? `${counts.moved + counts.closed} resolved` : 'Resolved']]} />

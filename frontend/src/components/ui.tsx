@@ -7,7 +7,8 @@ import { NavLink } from 'react-router';
 import { ApiError } from '../api/client';
 import { serverNow } from '../time/ist';
 import { DISPLAY, tokens } from '../theme';
-import type { Tone } from '../words';
+import { lengthWord, type Tone } from '../words';
+import { Heartbeat } from './art';
 
 /** Marcellus, for times and large figures. */
 export const display = { fontFamily: DISPLAY, fontWeight: 400, lineHeight: 1.05, letterSpacing: '-0.01em' } as const;
@@ -163,59 +164,14 @@ export function TimeLeft({ until, sx }: { until: string; sx?: SxProps<Theme> }) 
   );
 }
 
-const mark = (i: number, count: number, c: number, inner: number, outer: number) => {
-  const a = ((i / count) * 360 - 90) * (Math.PI / 180);
-  const p = (r: number) => `${(c + r * Math.cos(a)).toFixed(1)} ${(c + r * Math.sin(a)).toFixed(1)}`;
-  return `M${p(inner)}L${p(outer)}`;
-};
-
-/** The countdown: a watch dial whose sixty marks go out as the time runs down. Announced once a minute. */
-export function Dial({ until, total, caption, dark }: { until: string; total: number; caption: string; dark?: boolean }) {
+/** The countdown: a heartbeat line that goes out as the time runs down. Announced once a minute. */
+export function Countdown({ until, total, caption, dark }: { until: string; total: number; caption: string; dark?: boolean }) {
   const left = useSecondsLeft(until);
-  const lit = Math.min(60, Math.ceil((60 * left) / total));
-  const marks = Array.from({ length: 60 }, (_, i) => mark(i, 60, 130, i % 5 === 0 ? 106 : 113, 125));
   return (
-    <Box role="timer" aria-live={left % 60 === 0 ? 'polite' : 'off'} sx={{ width: 260, height: 260, position: 'relative', mx: 'auto' }}>
-      <svg width="260" height="260" viewBox="0 0 260 260" aria-hidden="true" fill="none">
-        <path d={marks.slice(lit).join('')} stroke={dark ? '#5E8375' : tokens.edge} strokeWidth="1.5" />
-        <path d={marks.slice(0, lit).join('')} stroke={dark ? '#fff' : tokens.rose} strokeWidth="2.5" />
-      </svg>
-      <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-        <Box component="span" sx={{ ...display, fontSize: 60 }}>{formatLeft(left)}</Box>
-        <Box component="span" sx={{ fontSize: 14, mt: 0.75 }}>{caption}</Box>
-      </Box>
-    </Box>
-  );
-}
-
-/** The same marks used as a gauge: `lit` of `count`. */
-export function TickGauge({ lit, count, label, sx }: { lit: number; count: number; label: string; sx?: SxProps<Theme> }) {
-  const marks = Array.from({ length: count }, (_, i) => mark(i, count, 300, 214, 290));
-  return (
-    <Box component="svg" viewBox="0 0 600 600" role="img" aria-label={label} sx={sx} fill="none">
-      <path d={marks.slice(lit).join('')} stroke="#4F7B6B" strokeWidth="7" />
-      <path d={marks.slice(0, lit).join('')} stroke="#fff" strokeWidth="7" />
-    </Box>
-  );
-}
-
-/** Part of a clock face behind the sign-in and next-visit panels. Decoration only. */
-export function ClockFace({ hands, sx }: { hands?: boolean; sx?: SxProps<Theme> }) {
-  const ring = Array.from({ length: 240 }, (_, i) => i);
-  const minor = ring.filter((i) => i % 20).map((i) => mark(i, 240, 420, 372, 400)).join('');
-  const major = ring.filter((i) => i % 20 === 0).map((i) => mark(i, 240, 420, 354, 400)).join('');
-  const hour = (h: number) => { const a = ((h * 30 - 90) * Math.PI) / 180; return { x: 420 + 318 * Math.cos(a), y: 431 + 318 * Math.sin(a) }; };
-  return (
-    <Box component="svg" viewBox="0 0 840 840" aria-hidden="true" fill="none" sx={[{ position: 'absolute', pointerEvents: 'none' }, ...(Array.isArray(sx) ? sx : [sx])]}>
-      <path d={minor} stroke={hands ? '#6D9484' : '#4A7566'} strokeWidth="1.3" />
-      <path d={major} stroke={hands ? '#DDEBE2' : '#7FA595'} strokeWidth="1.8" />
-      {hands && <>
-        <g fill={tokens.onPine} fontFamily={DISPLAY} fontSize="32" textAnchor="middle">
-          {Array.from({ length: 12 }, (_, i) => <text key={i} {...hour(i + 1)}>{i + 1}</text>)}
-        </g>
-        <path d="M420 420L271 334M420 420L441 180" stroke="#fff" strokeWidth="2.5" />
-        <circle cx="420" cy="420" r="7" fill="#fff" />
-      </>}
+    <Box role="timer" aria-live={left % 60 === 0 ? 'polite' : 'off'} sx={{ width: 320, maxWidth: '100%', mx: 'auto', textAlign: 'center' }}>
+      <Heartbeat part={left / total} dark={dark} />
+      <Box component="span" sx={{ ...display, display: 'block', fontSize: 60, mt: 1.5 }}>{formatLeft(left)}</Box>
+      <Box component="span" sx={{ display: 'block', fontSize: 14, mt: 0.75 }}>{caption}</Box>
     </Box>
   );
 }
@@ -333,6 +289,17 @@ export function TimePick({ label, value, onChange, step = 30, extra = [], bare }
   const known = extra.some(([v]) => v === value) || steps.includes(value);
   const times = known ? steps : [...steps, value].sort();
   return <Pick label={label} value={value} onChange={onChange} bare={bare} options={[...extra, ...times.map((t): [string, string] => [t, t])]} />;
+}
+
+/** Half an hour, 1 hour or 1½ hours: the first question of every booking. */
+export function LengthPick({ value, options, onChange }: { value: number; options: number[]; onChange: (minutes: number) => void }) {
+  return (
+    <Box>
+      <Typography variant="body2" color="textSecondary" sx={{ mb: 1.25 }}>How long is the visit?</Typography>
+      <Segmented label="How long is the visit?" value={String(value)} onChange={(v) => onChange(Number(v))}
+        options={options.map((n): [string, string] => { const words = lengthWord(n); return [String(n), words.charAt(0).toUpperCase() + words.slice(1)]; })} />
+    </Box>
+  );
 }
 
 /** Label and value pairs in a side panel. */
