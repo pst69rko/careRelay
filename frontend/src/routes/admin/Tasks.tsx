@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Box, Button, Typography } from '@mui/material';
+import { Alert, Box, Button, Link, Typography } from '@mui/material';
 import { api } from '../../api/client';
 import type { Board, CallTask } from '../../api/types';
 import { useAction } from '../../api/useAction';
@@ -25,6 +25,8 @@ function describe(t: CallTask): { title: string; sub: string } {
   const tries = t.attempts === 0 ? 'Not called yet.' : `${t.attempts} ${t.attempts === 1 ? 'attempt' : 'attempts'}${t.outcome ? `, last: ${labelOf(CALL_OUTCOMES, t.outcome).toLowerCase()}` : ''}.`;
   switch (t.kind) {
     case 'OFFER_CALL': return { title: `Offer ${t.patientAlias ?? 'the patient'} a time ${when}`, sub: `${doctor}, ${t.entryType === 'EARLIER' ? 'earlier time' : 'new visit'}. ${tries}` };
+    case 'MESSAGE_FAILED': return { title: `Call ${t.patientAlias}`, sub: t.note ?? 'Their WhatsApp message did not arrive.' };
+    case 'CALL_BACK': return { title: `${t.patientAlias} asks for a call`, sub: t.note ?? '' };
     case 'LATE_CANCEL_ALERT': return { title: `${t.patientAlias ?? 'A patient'} cancelled close to the start`, sub: `The time was ${when}. ${doctor}. Too late to offer to anyone.` };
     case 'REVIEW_OVERDUE': return { title: 'A freed time opened to everyone', sub: `${doctor} ${when}. Nobody reviewed it in time.` };
     default: return { title: `${humanize(t.kind)}${t.patientAlias ? `: ${t.patientAlias}` : ''}`, sub: [doctor, when].filter(Boolean).join(' ') };
@@ -60,12 +62,13 @@ export function Tasks() {
             <Row key={t.id} sx={{ py: 4 }}>
               <Box sx={{ flex: '1 1 380px' }}>
                 <Typography variant="h2" sx={{ fontSize: 25 }}>{title}</Typography>
-                <Typography color="textSecondary" sx={{ mt: 0.75 }}>{sub}</Typography>
+                <Typography color="textSecondary" sx={{ mt: 0.75, maxWidth: '70ch' }}>{sub}</Typography>
+                {t.phone && t.status === 'OPEN' && <Link href={`tel:${t.phone}`} sx={{ display: 'inline-block', mt: 0.75 }}>{t.phone}</Link>}
               </Box>
               {t.status === 'OPEN' ? <>
                 {offer && t.dueAt && <TimeLeft until={t.dueAt} sx={{ ...display, fontSize: 30 }} />}
                 {offer ? <Button variant="contained" size="small" onClick={() => { record.reset(); setOutcome('REACHED_ACCEPTED'); setCalling(t); }}>Record call</Button>
-                  : <Button variant="outlined" size="small" disabled={record.isPending} onClick={() => save(t, 'ACKNOWLEDGED')}>Got it</Button>}
+                  : <Button variant="outlined" size="small" disabled={record.isPending} onClick={() => save(t, 'ACKNOWLEDGED')}>{t.kind === 'MESSAGE_FAILED' || t.kind === 'CALL_BACK' ? 'Done' : 'Got it'}</Button>}
               </> : <Status word={[t.offerStatus === 'ACCEPTED' ? 'Booked' : t.status === 'EXPIRED' ? 'Ended' : t.outcome === 'ACKNOWLEDGED' ? 'Cleared' : labelOf(CALL_OUTCOMES, t.outcome) || 'Done', 'quiet']} />}
             </Row>
           );

@@ -12,7 +12,7 @@ import { TodoTabs } from './Tasks';
 
 type Filter = 'REVIEW' | 'RECOVERY' | 'PUBLIC' | 'FILLED' | 'UNFILLED';
 const FILTERS: [Filter, string][] = [['REVIEW', 'To decide'], ['RECOVERY', 'Being offered'], ['PUBLIC', 'Open to everyone'], ['FILLED', 'Filled'], ['UNFILLED', 'Not filled']];
-const FILLED: Record<string, string> = { WAITLIST: 'Filled from the waiting list', PUBLIC: 'Booked by a patient', STAFF: 'Booked by reception' };
+const FILLED: Record<string, string> = { WAITLIST: 'Filled from the waiting list', PUBLIC: 'Booked by a patient', STAFF: 'Booked by the clinic' };
 
 function why(v: Vacancy): string {
   const who = v.sourcePatientAlias;

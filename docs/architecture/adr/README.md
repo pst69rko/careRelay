@@ -13,3 +13,7 @@ An ADR records one significant decision: the context, the options considered, wh
 | [0007](0007-idempotency-keys.md) | Idempotency keys stored in the same transaction as the write | Accepted |
 | [0008](0008-synchronous-domain-events-plus-outbox.md) | Synchronous domain events in the transaction; outbox for slow work | Accepted |
 | [0009](0009-sse-hints-not-state.md) | Server-Sent Events carry hints, never state | Accepted |
+| [0010](0010-tenant-row-security.md) | PostgreSQL row-level security as a second lock between clinics | Accepted |
+| [0011](0011-whatsapp-port-and-webhook.md) | WhatsApp behind a port, sent from the outbox, answered through a signed webhook | Accepted |
+| [0012](0012-clinic-onboarding-and-platform-admin.md) | Clinics join by request; a platform administrator approves | Accepted |
+| [0013](0013-patient-app-switch.md) | The patient app is one switch, not a branch of code | Accepted |

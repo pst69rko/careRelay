@@ -71,28 +71,19 @@ class PatientController {
         return patients.record(CurrentActor.require(), id);
     }
 
-    /** Either a known patient or a new one. */
-    public record BookBody(@NotNull UUID slotId, UUID patientId, @Valid PatientBody patient,
+    public record BookBody(@NotNull UUID slotId, @NotNull UUID patientId,
                            @NotBlank(message = "say why the patient is coming") @Size(max = 200) String purpose) {}
 
-    /**
-     * The hospital administrator books for a patient: patient record, hold and visit in one commit. If the time was
-     * taken a moment ago, nothing is kept and the answer is 409.
-     */
+    /** The hospital administrator books for a patient: hold and visit in one commit. A time just taken answers 409. */
     @PostMapping("/admin/bookings")
     @PreAuthorize("hasRole('ADMIN')")
     ResponseEntity<Object> book(@RequestHeader("Idempotency-Key") String key, @Valid @RequestBody BookBody body) {
         Actor actor = CurrentActor.require();
-        if ((body.patientId() == null) == (body.patient() == null)) {
-            throw ApiException.invalid("patientId", "give a known patient or the details of a new one");
-        }
         return idempotency.execute(actor, "POST /admin/bookings", key, body.slotId(), body, () -> {
-            PatientRow p = body.patientId() == null ? patients.add(actor, body.patient().toNew())
-                    : patients.get(actor, body.patientId());
-            if (p.whatsappNumber() == null) {
+            if (patients.get(actor, body.patientId()).whatsappNumber() == null) {
                 throw ApiException.invalid("whatsappNumber", "add this patient's WhatsApp number first");
             }
-            var hold = booking.hold(actor, new BookingService.HoldRequest(body.slotId(), null, p.id(), null));
+            var hold = booking.hold(actor, new BookingService.HoldRequest(body.slotId(), null, body.patientId(), null));
             return ResponseEntity.status(HttpStatus.CREATED).body(booking.confirm(actor, hold.holdId(), body.purpose()));
         });
     }

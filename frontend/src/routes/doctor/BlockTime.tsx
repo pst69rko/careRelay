@@ -30,7 +30,7 @@ const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? o
 
 /**
  * Time off (F34-F36): choose a period, see what it affects, then block it. Booked visits are never cancelled
- * silently; each becomes a visit for reception to rebook. Doctors block their own time, reception any doctor's.
+ * silently; each becomes a visit for the hospital administrator to rebook. Doctors block their own time, the administrator any doctor's.
  */
 export function BlockTime() {
   const { data: me } = useMe();
@@ -52,7 +52,7 @@ export function BlockTime() {
     invalidate: [['absences'], ['cases'], ['board'], ['daySlots'], ['roster'], ['slots']],
     onSuccess: (r) => {
       preview.reset();
-      say(r.casesCreated ? `Blocked. ${plural(r.casesCreated, 'visit is', 'visits are')} now with reception to rebook.` : 'Blocked.');
+      say(r.casesCreated ? `Blocked. ${plural(r.casesCreated, 'visit is', 'visits are')} now with the front desk to rebook.` : 'Blocked.');
     },
   });
   const lift = useAction({ invalidate: [['absences'], ['board'], ['daySlots'], ['slots']], onSuccess: () => say('Lifted. Free times are back in search.') });
@@ -63,7 +63,7 @@ export function BlockTime() {
   return (
     <>
       <PageHeader tight title={isAdmin ? 'Schedules' : 'Time off'}
-        intro={!isAdmin && 'Blocked times leave search at once. Booked visits are never cancelled silently: reception finds each patient a new time.'} />
+        intro={!isAdmin && 'Blocked times leave search at once. Booked visits are never cancelled silently: the front desk finds each patient a new time.'} />
       {isAdmin && <SectionTabs items={SCHEDULE_TABS} />}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '1fr 1fr' }, gap: '56px 72px', mt: isAdmin ? 0 : 6 }}>
         <Box component="section">

@@ -23,18 +23,29 @@ import { Reports } from './routes/admin/Reports';
 import { Ops } from './routes/admin/Ops';
 import { WalkIns } from './routes/admin/WalkIns';
 import { Experiments } from './routes/admin/Experiments';
+import { Patients } from './routes/admin/Patients';
+import { PatientPage } from './routes/admin/PatientPage';
+import { WhatsApp } from './routes/admin/WhatsApp';
+import { ClinicPage, Search } from './routes/public/Search';
+import { ClinicRequestPage, RegisterClinic } from './routes/public/RegisterClinic';
+import { Requests } from './routes/platform/Requests';
+import { Clinics } from './routes/platform/Clinics';
 import { ClinicSetup } from './routes/admin/ClinicSetup';
 import { useMe, homeFor } from './auth/useMe';
 
 function Home() {
   const { data: me, isLoading } = useMe();
   if (isLoading) return null;
-  return <Navigate to={me ? homeFor(me.role) : '/login'} replace />;
+  return <Navigate to={me ? homeFor(me.role) : '/search'} replace />;
 }
 
 export const routes = [
   { path: '/login', element: <Login /> },
   { path: '/register', element: <Register /> },
+  { path: '/search', element: <Search /> },
+  { path: '/clinics/:id', element: <ClinicPage /> },
+  { path: '/register-clinic', element: <RegisterClinic /> },
+  { path: '/clinic-request/:token', element: <ClinicRequestPage /> },
   // an offer has the screen to itself: no menu, only the time and the answer
   { element: <RequireRole roles={['PATIENT', 'ADMIN']} />, children: [{ path: '/inbox/offers/:offerId', element: <OfferPage /> }] },
   {
@@ -69,6 +80,10 @@ export const routes = [
         element: <RequireRole roles={['ADMIN']} />,
         children: [
           { path: '/admin/board', element: <Board /> },
+          { path: '/admin/patients', element: <Patients /> },
+          { path: '/admin/patients/:id', element: <PatientPage /> },
+          { path: '/admin/whatsapp', element: <WhatsApp /> },
+          { path: '/admin/whatsapp/:patientId', element: <WhatsApp /> },
           { path: '/admin/tasks', element: <Tasks /> },
           { path: '/admin/cases', element: <Cases /> },
           { path: '/admin/vacancies', element: <Vacancies /> },
@@ -80,6 +95,10 @@ export const routes = [
           { path: '/admin/ops', element: <Ops /> },
           { path: '/admin/clinic', element: <ClinicSetup /> },
         ],
+      },
+      {
+        element: <RequireRole roles={['PLATFORM_ADMIN']} />,
+        children: [{ path: '/platform/requests', element: <Requests /> }, { path: '/platform/clinics', element: <Clinics /> }],
       },
       { path: '/', element: <Home /> },
       { path: '*', element: <NotFound /> },

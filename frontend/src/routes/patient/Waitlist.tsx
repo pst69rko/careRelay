@@ -9,7 +9,7 @@ import { useMe } from '../../auth/useMe';
 import { say } from '../../components/toast';
 import { ConfirmPopup, Empty, ErrorNote, Loading, PageHeader, Row, Rows, Status } from '../../components/ui';
 import { WEEKDAYS, dayLabel, shortDay } from '../../time/ist';
-import { humanize } from '../../words';
+import { contactBy, humanize } from '../../words';
 import { Board } from '../admin/Board';
 import { WaitlistForm, noticeLabel } from './WaitlistForm';
 
@@ -40,7 +40,7 @@ export function Waitlist() {
                 {e.localWindows.length > 0 && (
                   <Typography>{e.localWindows.map((w) => `${WEEKDAYS[w.weekday]} ${w.from.slice(0, 5)} to ${w.to.slice(0, 5)}`).join(', ')}</Typography>
                 )}
-                <Typography color="textSecondary">By {e.channel === 'CALL' ? 'phone' : 'inbox'}, at least {noticeLabel(e.noticeMinutes)}</Typography>
+                <Typography color="textSecondary">By {contactBy(e.channel)}, at least {noticeLabel(e.noticeMinutes)}</Typography>
                 {e.pendingOfferId && (
                   <Button component={RouterLink} to={`/inbox/offers/${e.pendingOfferId}`} variant="contained" color="secondary" size="small" sx={{ mt: 2.5 }}>
                     You have an offer
@@ -73,7 +73,7 @@ export function Waitlist() {
   );
 }
 
-/** /waitlist/new (F24): the form opens at the side of the list, or of the front desk for reception. */
+/** /waitlist/new (F24): the form opens at the side of the list, or of the front desk for the administrator. */
 export function WaitlistNew() {
   const { data: me } = useMe();
   const navigate = useNavigate();

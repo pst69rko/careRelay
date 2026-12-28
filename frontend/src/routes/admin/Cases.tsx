@@ -88,7 +88,7 @@ function Suggestions({ list, onClose }: { list: Suggestion[]; onClose: () => voi
   const chosen = list.filter((s) => s.slotId && !off[s.caseId]);
   const failed = send.data?.filter((r) => r.error) ?? [];
   const submit = () => send.mutate({ path: '/cases/proposals', json: { items: chosen.map((s) => ({ caseId: s.caseId, slotId: s.slotId })) } }, {
-    onSuccess: (r) => { if (r.every((x) => !x.error)) { say('Sent. Patients can accept in their inbox.'); onClose(); } },
+    onSuccess: (r) => { if (r.every((x) => !x.error)) { say('Sent. Each patient can accept on WhatsApp or in the app.'); onClose(); } },
   });
   return (
     <Popup title="Suggested new times" onClose={onClose} width={640}>

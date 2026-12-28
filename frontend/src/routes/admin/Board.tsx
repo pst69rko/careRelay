@@ -10,7 +10,8 @@ import { say } from '../../components/toast';
 import { Empty, ErrorNote, Loading, PageHeader, SectionTabs, SidePanel, display, errorText } from '../../components/ui';
 import { serverNow, timeIst, todayIst } from '../../time/ist';
 import { tokens } from '../../theme';
-import { bookedBy, describeSlot, type SlotLook } from '../../words';
+import { BookPanel } from './BookPanel';
+import { bookedBy, contactBy, describeSlot, type SlotLook } from '../../words';
 
 const LOOK: Record<SlotLook, object> = {
   free: { border: '1px solid #B9CAC0' },
@@ -31,7 +32,8 @@ const hourLabel = (h: number) => `${String(h).padStart(2, '0')}:00`;
 export function DeskTabs() {
   const queue = useQuery({ queryKey: ['walkins'], queryFn: () => api<{ items: WalkIn[] }>('/admin/walkins') });
   return <SectionTabs items={[{ to: '/admin/board', label: 'Today' },
-    { to: '/admin/walkins', label: 'Walk-ins', count: queue.data?.items.filter((w) => w.status === 'WAITING').length }]} />;
+    { to: '/admin/walkins', label: 'Walk-ins', count: queue.data?.items.filter((w) => w.status === 'WAITING').length },
+    { to: '/admin/whatsapp', label: 'WhatsApp' }]} />;
 }
 
 /** What needs a person, as one sentence with links. Says so when nothing does. */
@@ -147,6 +149,7 @@ export function Board() {
 
 function SlotPanel({ item, doctorName, date, onClose }: { item: BoardItem; doctorName: string; date: string; onClose: () => void }) {
   const [leaving, setLeaving] = useState(false);
+  const [booking, setBooking] = useState(false);
   const act = useAction({ invalidate: [['board'], ['vacancies'], ['slots']], onSuccess: onClose });
   const { visit: v, reservation: r, vacancy, flags } = item;
   const w = describeSlot(item, timeIst);
@@ -156,13 +159,15 @@ function SlotPanel({ item, doctorName, date, onClose }: { item: BoardItem; docto
     { path: `/admin/vacancies/${vacancy.id}/release`, json: { target } }, { onSuccess: () => say(done) });
 
   const sub = v ? `Reference ${v.referenceCode}, ${bookedBy(v.bookingChannel)}`
-    : r ? `${r.kind === 'OFFER' ? `Offered by ${r.channel === 'CALL' ? 'phone' : 'inbox'}, reply` : r.kind === 'PROPOSAL' ? 'A new time suggested by the clinic, reply' : 'Choosing this time now, held'} by ${timeIst(r.expiresAt)}`
+    : r ? `${r.kind === 'OFFER' ? `Offered by ${contactBy(r.channel)}, reply` : r.kind === 'PROPOSAL' ? 'A new time suggested by the clinic, reply' : 'Choosing this time now, held'} by ${timeIst(r.expiresAt)}`
       : item.slotStatus === 'REVIEW' && vacancy?.reviewDueAt ? `Opens to everyone at ${timeIst(vacancy.reviewDueAt)} if nobody decides` : '';
   const early = v?.status === 'BOOKED' && !flags.includes('CHECKIN_OPEN') && !flags.includes('OUTCOME_UNKNOWN') && item.slotStatus !== 'BLOCKED';
 
+  if (booking) return <BookPanel slotId={item.slotId} startAt={item.startAt} doctorName={doctorName} onClose={onClose} />;
   return (
     <SidePanel title={`${timeIst(item.startAt)} with ${doctorName}`} onClose={onClose}>
       <Typography component="p" sx={{ ...display, fontSize: 28, mt: 3 }}>{w.who || w.state}</Typography>
+      {v?.purpose && <Typography sx={{ mt: 1, fontSize: 18 }}>{v.purpose}</Typography>}
       {w.who && <Typography sx={{ mt: 1 }}>{w.state}</Typography>}
       {sub && <Typography color="textSecondary" sx={{ mt: 0.5 }}>{sub}</Typography>}
       {act.isError && <Alert severity="error" sx={{ mt: 2 }}>{errorText(act.error)}</Alert>}
@@ -189,9 +194,10 @@ function SlotPanel({ item, doctorName, date, onClose }: { item: BoardItem; docto
           </>}
           {v && item.slotStatus === 'BLOCKED' && v.status === 'BOOKED' && <Button variant="contained" component={RouterLink} to="/admin/cases">Find a new time</Button>}
           {v && <Button variant="outlined" component={RouterLink} to={`/visits/${v.id}?date=${date}`}>Open visit</Button>}
+          {v && <Button variant="outlined" component={RouterLink} to={`/admin/patients/${v.patientId}`}>History and bills</Button>}
           {early && <Typography variant="body2" color="textSecondary" sx={{ mt: 1 }}>Check-in opens 30 minutes before the start.</Typography>}
           {item.slotStatus === 'AVAILABLE' && !v && new Date(item.startAt) > serverNow()
-            && <Button variant="contained" component={RouterLink} to={`/find?date=${date}`}>Book for a patient</Button>}
+            && <Button variant="contained" onClick={() => setBooking(true)}>Book for a patient</Button>}
         </Stack>
       )}
     </SidePanel>

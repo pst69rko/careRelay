@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Box, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { CLINIC_TABS } from './ClinicSetup';
 import { api } from '../../api/client';
 import type { Doctor, Ratio, Report } from '../../api/types';
 import { DateField } from '../../components/Calendar';
@@ -8,7 +9,6 @@ import { ErrorNote, Hero, Loading, PageHeader, Pick, SectionTabs, TableBox, Tick
 import { addDays, todayIst, whenIst } from '../../time/ist';
 import { tokens } from '../../theme';
 
-export const REPORT_TABS = [{ to: '/admin/reports', label: 'Clinic report' }, { to: '/admin/experiments', label: 'Policy simulation' }];
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`;
 
@@ -48,11 +48,11 @@ export function Reports() {
 
   return (
     <>
-      <PageHeader tight title="Reports" actions={<>
+      <PageHeader tight title="Clinic" actions={<>
         <Box sx={{ width: 190 }}><Pick label="Doctor" value={doctorId} onChange={setDoctorId} options={[['', 'Every doctor'], ...(doctors.data ?? []).map((d): [string, string] => [d.id, d.displayName])]} /></Box>
         <Box sx={{ width: 350, maxWidth: '100%' }}><DateField range label="Period" value={range.from} to={range.to} onPick={(from, to) => setRange({ from, to })} quick={{ label: 'Last 28 days', from: addDays(today, -27), to: today }} /></Box>
       </>} />
-      <SectionTabs items={REPORT_TABS} />
+      <SectionTabs items={CLINIC_TABS} />
       {report.isLoading && <Loading />}
       <ErrorNote error={report.error} onRetry={() => report.refetch()} />
       {r && (
@@ -84,7 +84,7 @@ export function Reports() {
               <Box component="dl" sx={{ m: 0 }}>
                 <Figure label="From the waiting list" value={r.filledByChannel.WAITLIST ?? 0} />
                 <Figure label="Booked by patients" value={r.filledByChannel.PUBLIC ?? 0} />
-                <Figure label="Booked by reception" value={r.filledByChannel.STAFF ?? 0} />
+                <Figure label="Booked by the clinic" value={r.filledByChannel.STAFF ?? 0} />
                 <Figure label="Visits brought forward" value={r.earlierMoves} />
                 <Figure label="Typical time gained" value={r.medianDaysGained == null ? 'None yet' : plural(r.medianDaysGained, 'day')} />
                 <Figure label="Blocked by the clinic" value={r.providerRemovedSlots} />
@@ -102,7 +102,7 @@ export function Reports() {
                   <TableBody>
                     {r.offersByChannel.map((c) => (
                       <TableRow key={c.channel}>
-                        <TableCell component="th" scope="row" sx={{ fontWeight: 500 }}>{c.channel === 'CALL' ? 'Phone' : 'Inbox'}</TableCell>
+                        <TableCell component="th" scope="row" sx={{ fontWeight: 500 }}>{c.channel === 'WHATSAPP' ? 'WhatsApp' : c.channel === 'CALL' ? 'Phone' : 'Inbox'}</TableCell>
                         {[c.offers, c.accepted, c.declined, c.expired, c.revoked].map((n, i) => <TableCell key={i}>{n}</TableCell>)}
                       </TableRow>
                     ))}

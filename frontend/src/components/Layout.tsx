@@ -16,12 +16,13 @@ const NAV: Record<Role, { to: string; label: string; also?: string[] }[]> = {
   PATIENT: [{ to: '/visits', label: 'Visits' }, { to: '/find', label: 'Find a time' }, { to: '/waitlist', label: 'Waiting list' }],
   DOCTOR: [{ to: '/doctor/today', label: 'Today' }, { to: '/doctor/schedule', label: 'Schedule' }, { to: '/doctor/block', label: 'Time off' }],
   ADMIN: [
-    { to: '/admin/board', label: 'Front desk', also: ['/admin/walkins', '/find', '/visits', '/waitlist'] },
+    { to: '/admin/board', label: 'Front desk', also: ['/admin/walkins', '/admin/whatsapp', '/find', '/visits', '/waitlist'] },
+    { to: '/admin/patients', label: 'Patients' },
     { to: '/admin/tasks', label: 'To do', also: ['/admin/cases', '/admin/vacancies'] },
     { to: '/admin/schedules', label: 'Schedules', also: ['/admin/absences'] },
-    { to: '/admin/reports', label: 'Reports', also: ['/admin/experiments'] },
-    { to: '/admin/clinic', label: 'Settings', also: ['/admin/ops'] },
+    { to: '/admin/clinic', label: 'Clinic', also: ['/admin/reports', '/admin/experiments', '/admin/ops'] },
   ],
+  PLATFORM_ADMIN: [{ to: '/platform/requests', label: 'Requests' }, { to: '/platform/clinics', label: 'Clinics' }],
 };
 
 export const nameOf = (me: Me | null | undefined) => me?.profile.alias ?? me?.profile.displayName ?? me?.login ?? '';
@@ -31,8 +32,9 @@ export function Layout() {
   const { pathname } = useLocation();
   const toast = useToast();
 
-  useLiveUpdates(!!me);
-  const inbox = useQuery({ queryKey: ['inbox'], queryFn: () => api<Inbox>('/inbox'), enabled: !!me, refetchInterval: 60_000 });
+  const atClinic = !!me && me.role !== 'PLATFORM_ADMIN'; // the platform administrator has no clinic, so no inbox either
+  useLiveUpdates(atClinic);
+  const inbox = useQuery({ queryKey: ['inbox'], queryFn: () => api<Inbox>('/inbox'), enabled: atClinic, refetchInterval: 60_000 });
   const unread = inbox.data?.unreadCount ?? 0;
   const narrow = pathname === '/inbox' || pathname.startsWith('/inbox/');
 
@@ -58,13 +60,13 @@ export function Layout() {
           </Box>
           {me && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <IconButton component={Link} to="/inbox" aria-label={`Inbox, ${unread} unread`}>
+              {atClinic && <IconButton component={Link} to="/inbox" aria-label={`Inbox, ${unread} unread`}>
                 <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
                   <path d="M3 5.5h16v11H3zM3.5 6l7.5 6 7.5-6" />
                 </svg>
                 {unread > 0 && <Box component="span" sx={{ position: 'absolute', top: 7, right: 5, width: 9, height: 9, borderRadius: '50%',
                   bgcolor: tokens.rose, border: `2px solid ${tokens.mist}` }} />}
-              </IconButton>
+              </IconButton>}
               <Account me={me} />
             </Box>
           )}
@@ -83,7 +85,7 @@ export function Layout() {
   );
 }
 
-const ROLE: Record<Role, string> = { PATIENT: 'Patient', DOCTOR: 'Doctor', ADMIN: 'Reception' };
+const ROLE: Record<Role, string> = { PATIENT: 'Patient', DOCTOR: 'Doctor', ADMIN: 'Hospital administrator', PLATFORM_ADMIN: 'Platform administrator' };
 
 function Account({ me }: { me: Me }) {
   const qc = useQueryClient();
@@ -113,12 +115,13 @@ function Account({ me }: { me: Me }) {
           boxShadow: '0 24px 64px -16px rgba(16,48,42,.34), 0 0 0 1px rgba(16,48,42,.06)' } } }}>
         <Typography variant="h3" component="p">{name}</Typography>
         <Typography variant="body2" color="textSecondary">
-          {[ROLE[me.role], me.profile.specialty ?? me.clinicName].join(', ')}
+          {[ROLE[me.role], me.role === 'PLATFORM_ADMIN' ? null : me.profile.specialty ?? me.clinicName].filter(Boolean).join(', ')}
         </Typography>
         <Typography variant="body2" color="textSecondary" sx={{ mt: 1.5 }}>
           {whenIst(serverNow().toISOString())}. Every time you see is clinic time (IST).
         </Typography>
-        <Button variant="text" sx={{ mt: 1 }} onClick={signOut}>Sign out</Button>
+        <Box><Button variant="text" component={Link} to="/search" sx={{ mt: 1 }} onClick={() => setAnchor(null)}>Find a doctor anywhere</Button></Box>
+        <Button variant="text" onClick={signOut}>Sign out</Button>
       </Popover>
     </>
   );

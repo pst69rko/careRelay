@@ -15,6 +15,24 @@ services:
         sync: false
       - key: JWT_PRIVATE_KEY
         sync: false   # PKCS#8 PEM: openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048
+      - key: FORWARD_HEADERS
+        value: native   # real visitor address behind Render's proxy, for the public rate limit
+      - key: PATIENT_APP_ENABLED
+        value: "true"   # set to "false" at go-live: patients can no longer register or sign in
+      - key: PLATFORM_ADMIN_EMAIL
+        sync: false     # creates the first platform administrator, who approves clinics
+      - key: PLATFORM_ADMIN_PASSWORD
+        sync: false
+      - key: WHATSAPP_MODE
+        value: SIMULATED   # CLOUD needs the four values below, see docs/architecture/06-whatsapp-go-live.md
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
       - key: DATABASE_URL
         sync: false   # jdbc:postgresql://<host>:5432/<db> built from the database below
       - key: DATABASE_USER

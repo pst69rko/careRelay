@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, ApiError, type TokenResponse } from '../api/client';
 import type { Me } from '../api/types';
-import { AuthShell } from './Login';
+import { AuthShell, useChosenClinic } from './Login';
 
 const schema = z
   .object({
@@ -19,6 +19,8 @@ const schema = z
 type Form = z.infer<typeof schema>;
 
 export function Register() {
+  const clinic = useChosenClinic();
+  const clinicId = clinic.id ?? undefined;
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
@@ -30,8 +32,8 @@ export function Register() {
   const onSubmit = handleSubmit(async ({ alias, password }) => {
     setError(null);
     try {
-      await api('/patients', { method: 'POST', json: { alias, password } });
-      const { me } = await api<TokenResponse<Me>>('/session', { method: 'POST', json: { login: alias, password } });
+      await api('/patients', { method: 'POST', json: { alias, password, clinicId } });
+      const { me } = await api<TokenResponse<Me>>('/session', { method: 'POST', json: { login: alias, password, clinicId } });
       qc.setQueryData(['me'], me);
       navigate('/find', { replace: true });
     } catch (e) {
@@ -44,7 +46,7 @@ export function Register() {
   });
 
   return (
-    <AuthShell title="Create account" lede="Use a made-up alias. This demo never asks for real names or contact details.">
+    <AuthShell title="Create account" lede={`${clinic.name ? `For visits at ${clinic.name}. ` : ''}Use a made-up alias. This demo never asks for real names or contact details.`}>
       <form onSubmit={onSubmit} noValidate>
         <Stack spacing={3}>
           {error && <Alert severity="error" role="alert">{error}</Alert>}

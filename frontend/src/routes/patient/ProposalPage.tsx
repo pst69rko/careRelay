@@ -27,9 +27,9 @@ export function ProposalPage() {
   );
   if (reply.data?.appointmentId || (!reply.data && x.state === 'CONSUMED'))
     return end('Your visit is moved', `${dayAt(x.startAt)} with ${x.doctorName}. Your reference is ${reply.data?.referenceCode ?? x.referenceCode}.`);
-  if (reply.data) return end('Reception will find another time', `We released this time. Reception will contact you about your visit with ${x.doctorName}.`);
+  if (reply.data) return end('The clinic will find another time', `We released this time. The clinic will contact you about your visit with ${x.doctorName}.`);
   if (x.state !== 'ACTIVE' || left === 0)
-    return end('This suggestion has ended', `The time is no longer held for you. Reception will contact you about your visit with ${x.doctorName}.`);
+    return end('This suggestion has ended', `The time is no longer held for you. The clinic will contact you about your visit with ${x.doctorName}.`);
 
   const send = (decision: 'ACCEPT' | 'DECLINE') => reply.mutate({ path: `/proposals/${x.id}/reply`, json: { decision } });
   return (

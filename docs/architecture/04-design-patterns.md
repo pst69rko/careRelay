@@ -16,6 +16,13 @@ Each pattern below is used because a CareRelay feature needs it, not for its own
 | [Observer / domain events](#observer--domain-events) | Behavioural | A cancellation starts recovery; a fill closes the vacancy | `VisitCancelled`, `VisitBooked`, `VisitMoved`, `ReservationClosed`, `SlotsBlocked`, `CapacityAdded`; `RecoveryListeners`, `CaseService` |
 | [Command + idempotency](#command-and-idempotency) | Behavioural | Retried writes give the stored answer, never a second booking | `IdempotencyGuard`, `request_result` |
 | [Sealed result types](#sealed-result-types) | Functional | The engine's decisions are values the compiler checks exhaustively | `Deadline`, `NextStep`, `JobHandler.Outcome` |
+| [State, one class per answer](#state) | Behavioural | What may happen next to a clinic's request | `RequestState` |
+| [Decorator](#decorator) | Structural | Every connection knows which clinic it works for | `TenantDataSource` |
+| [Circuit breaker](#circuit-breaker) | Resilience | A failing WhatsApp does not tie up the workers | `CloudApiGateway` (Resilience4j) |
+| [Idempotent consumer](#idempotent-consumer) | Integration | A reply delivered twice accepts once | `InboundProcessor`, `whatsapp_inbound` |
+| [Value object](#value-object) | Domain | A phone number is valid or does not exist | `PhoneNumber` |
+| [Token bucket](#token-bucket) | Resilience | Public search and forms cannot be flooded | `TokenBucket`, `PublicRateLimitFilter` |
+| [Ledger](#ledger) | Domain | What a patient paid never drifts from its payments | `BillService`, `bill_payment` |
 | [Repository](#repository) | Architectural | Collection-like access to simple aggregates | Spring Data repositories in `directory` |
 | [Transactional outbox](#transactional-outbox) | Integration | Never lose a notification or a recovery step | `OutboxWriter`, `OutboxDispatcher` |
 | [Observer over the wire](#server-sent-events-as-hints) | Integration | Screens refresh when something changes | `LiveHub`, `useLiveUpdates` |
@@ -54,6 +61,26 @@ Spring Security is a chain of filters. The recovery engine uses the same idea fo
 
 ## State
 `VisitState` is an enum whose constants know their legal next states; the manual transitions also carry the role allowed to make them and a time guard ("check-in opens 30 minutes before the start", "a no-show only after the scheduled end"). `VisitTransitionService` asks `VisitState.find(from, to, role)` and answers 409 `INVALID_TRANSITION` or 403. The database repeats the rule with `CHECK` constraints and partial unique indexes.
+
+`RequestState` (clinic onboarding) uses the other form of the pattern: every constant overrides only the moves it allows (`approve`, `ask`, `reject`, `resubmit`), and the default refuses. There is no table and no `if`, and a new state is safe until someone allows a move.
+
+## Decorator
+`TenantDataSource` wraps the connection pool and adds one thing to `getConnection()`: it tells PostgreSQL which clinic the request belongs to. No query and no service changed. See [ADR 0010](adr/0010-tenant-row-security.md).
+
+## Circuit breaker
+After half of the last calls fail, `CloudApiGateway` stops calling WhatsApp for 30 seconds and fails at once, instead of letting each worker wait for a timeout. The outbox retries later. A refusal such as "not on WhatsApp" is an answer, not an outage, and never opens the circuit.
+
+## Idempotent consumer
+Meta may deliver one webhook several times. `InboundProcessor` first inserts the provider's message id into `whatsapp_inbound`, where it is the primary key; if the row exists, nothing else happens.
+
+## Value object
+`PhoneNumber` can only be made from a valid number and always holds the international form, so `98765 43210` and `+91 98765-43210` are the same patient. No other code cleans or checks numbers.
+
+## Token bucket
+Each address has a bucket that refills steadily. A short burst is fine, a flood gets 429 with `Retry-After`. The buckets live in memory, which fits one instance; several would need a shared store.
+
+## Ledger
+`bill_payment` rows are only added. Paid, part paid and due are always computed from them, so there is no stored balance that could be wrong. Money is `numeric` and `BigDecimal`, never a float.
 
 ## Observer / domain events
 Booking publishes records such as `VisitCancelled`, `VisitBooked`, `VisitMoved`, `ReservationClosed`. Recovery (`RecoveryListeners`) and disruption (`CaseService`) listen with plain `@EventListener`, which runs **synchronously inside the publisher's transaction**: the vacancy row and the outbox job commit together with the cancellation, or not at all. Booking never imports waitlist or disruption. Slow or failure-prone work (sending messages, choosing the next candidate) is not done in the listener; the listener only writes an outbox job. See [ADR 0008](adr/0008-synchronous-domain-events-plus-outbox.md).

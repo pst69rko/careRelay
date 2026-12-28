@@ -94,3 +94,27 @@ The five open guesses are built with their proposed defaults and are plain setti
 - UI-4: Wording for every status and reason is in `frontend/src/words.ts`; raw enum names never reach the screen.
 - UI-5: The weekly hours editor uses the existing `PUT /doctors/{id}/schedule` and its preview, with If-Match. New hours start tomorrow or later unless the user picks today. The current rules are ended the day before, and saved holidays are sent back unchanged because the `PUT` replaces the whole set (W1-3).
 - UI-6: `GET /slots/days` (patient and reception) counts free times per clinic-local day, under the same rules as `GET /slots`. The search calendar uses it to show which days have times. It is the only API addition.
+
+## Clinic-first version (December 2026)
+
+Asked for by Pratik on 28 December 2026. The clinic side leads; the patient module is unchanged.
+
+| Decision | Who decided |
+|---|---|
+| Clinics and hospitals ask to join and an admin approves; "receptionist" is now "hospital administrator" | Pratik |
+| A WhatsApp number is required to book for a patient; updates go there | Pratik |
+| Only a clinic's own administrator books on its behalf | Pratik |
+| Patients can still book in the app for now; the role is switched off at go-live and kept ready ([ADR 0013](architecture/adr/0013-patient-app-switch.md)) | Pratik |
+| Anyone can search without an account | Our reading of "anyone can do that" |
+| The admin who approves is a separate platform administrator, not a clinic's own ([ADR 0012](architecture/adr/0012-clinic-onboarding-and-platform-admin.md)) | Default built |
+| 15 minutes to answer an offer on WhatsApp; no offers from 21:00 to 08:00 | Default built, settings in `application.yml` |
+| One shared WhatsApp number for all clinics; every message names the clinic | Default built |
+| Patients cancel by calling the clinic; a message in their own words becomes a call-back | Default built |
+| Bills are records: no online payment and no tax invoice | Default built |
+
+- CF-1: While the administrator types a patient's details the time is not held. It is checked when they press *Book this visit*; if someone else took it, they are told and choose another.
+- CF-2: A clinic sees only its own patients. The same person at two clinics has two records.
+- CF-3: A doctor sees a patient's visits with that doctor, without bills. The hospital administrator sees all visits and bills of the clinic.
+- CF-4: Two patients can share one number (families do). Same name and same number is the same patient.
+- CF-5: The reason for a visit is never put in a message.
+- CF-6: On the demo, a number ending in 0000 behaves as "not on WhatsApp", to show how the call list takes over.

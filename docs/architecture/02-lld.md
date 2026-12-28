@@ -316,6 +316,53 @@ classDiagram
 
 `AbstractJob.run` is the Template Method: claim with a lease, check `isStillRelevant` (a cancelled visit needs no reminder), call `handle`, mark DONE or schedule a retry at +15 s then +60 s, and mark FAILED with a staff alert when retries run out.
 
+## 6a. Clinic-first modules (built)
+
+**As built.** `PatientController.book` runs hold and confirm under one `IdempotencyGuard`, so a booking for a patient is one commit through the same `BookingService` as every other booking; a time that was just taken answers 409. `PatientService` reuses a patient with the same name and number, and takes a PostgreSQL advisory lock on that pair so two clicks cannot create two records. `BillService` locks the clinic row to give bill numbers without gaps, keeps payments as rows that are only ever added, and works out paid, part paid and due from them. `SearchService` matches with `pg_trgm` similarity and a shared specialty list with synonyms ("bone doctor" finds Orthopedics). `PublicRateLimitFilter` keeps one `TokenBucket` per address in Caffeine.
+
+### Cancellation and the waiting list when the patient only has WhatsApp
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as Hospital administrator
+    participant CR as CareRelay
+    participant O as Outbox worker
+    participant W as WhatsApp
+    participant P as Next waiting patient
+    H->>CR: cancel Maya's 11:00 visit
+    CR->>CR: visit cancelled, time kept for the waiting list, jobs written, COMMIT
+    O->>W: "Your visit is cancelled" to Maya
+    O->>CR: choose the next patient, hold the time for 15 minutes
+    O->>W: "A time is free" with Accept and No thanks
+    W->>P: message
+    alt Accept in time
+        P->>W: tap Accept
+        W->>CR: webhook (signature checked, message id stored once)
+        CR->>CR: OfferService.reply: visit booked
+        O->>W: "Your visit is booked"
+    else No thanks, or 15 minutes pass
+        CR->>CR: time goes to the next patient, then to search
+    else Not on WhatsApp, or no consent
+        O->>CR: call task for the clinic, with the text to read out
+    end
+```
+
+### Clinic request
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: form sent
+    PENDING --> NEEDS_INFO: platform admin asks
+    NEEDS_INFO --> PENDING: applicant answers
+    PENDING --> APPROVED
+    NEEDS_INFO --> APPROVED
+    PENDING --> REJECTED
+    NEEDS_INFO --> REJECTED
+    APPROVED --> [*]: clinic and administrator created
+    REJECTED --> [*]
+```
+
 ## 7. Sequence diagrams
 
 ### 7.1 Sign-in, API call, refresh and sign-out (built)

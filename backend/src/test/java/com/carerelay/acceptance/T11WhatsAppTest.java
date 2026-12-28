@@ -33,8 +33,7 @@ class T11WhatsAppTest extends ClinicFirstTest {
     @Test
     void bookingNeedsANumberAPurposeAndTheOwnClinic() throws Exception {
         UUID slot = slot(NOON);
-        String noNumber = "{\"slotId\":\"%s\",\"purpose\":\"x\",\"patient\":{\"fullName\":\"A B\",\"whatsappNumber\":\"\",\"consent\":true}}";
-        assertThat(status(postJson(desk, "/api/v1/admin/bookings", key(), noNumber.formatted(slot)))).isEqualTo(422);
+        assertThat(status(postJson(desk, "/api/v1/admin/patients", null, patientJson("Asha Test", "", true)))).isEqualTo(422);
         assertThat(status(bookFor(slot, patient("Asha Test", number()), ""))).isEqualTo(422);
         UUID appOnly = fx.patient(c, "PAPP").profileId();
         assertThat(body(bookFor(slot, appOnly, "Fever"))).contains("whatsappNumber");

@@ -7,7 +7,8 @@ import { useAction } from '../../api/useAction';
 import { say } from '../../components/toast';
 import { ErrorNote, Loading, PageHeader, Pick, Row, Rows, SectionTabs, SidePanel, errorText } from '../../components/ui';
 
-export const SETTINGS_TABS = [{ to: '/admin/clinic', label: 'Clinic' }, { to: '/admin/ops', label: 'Operations' }];
+export const CLINIC_TABS = [{ to: '/admin/clinic', label: 'Doctors and settings' }, { to: '/admin/reports', label: 'Report' },
+  { to: '/admin/experiments', label: 'Policy simulation' }, { to: '/admin/ops', label: 'Operations' }];
 
 type Editing = { kind: 'doctor'; item?: Doctor } | { kind: 'specialty'; item?: Specialty } | { kind: 'location'; item?: ClinicLocation };
 
@@ -22,8 +23,8 @@ export function ClinicSetup() {
 
   return (
     <>
-      <PageHeader tight title="Settings" />
-      <SectionTabs items={SETTINGS_TABS} />
+      <PageHeader tight title="Clinic" />
+      <SectionTabs items={CLINIC_TABS} />
       {doctors.isLoading && <Loading />}
       <ErrorNote error={doctors.error ?? specialties.error ?? locations.error} />
       <Group title="Doctors" add="Add a doctor" onAdd={() => setEditing({ kind: 'doctor' })}
@@ -82,7 +83,7 @@ function DoctorForm({ item, specialties, locations, onClose }: { item?: Doctor; 
         : { path: '/doctors', json: { ...common, login, password } }); }}>
         <TextField label="Name" required value={name} onChange={(e) => setName(e.target.value)} />
         {!item && <>
-          <TextField label="Sign-in name" required autoComplete="off" value={login} onChange={(e) => setLogin(e.target.value)} />
+          <TextField label="Email" required autoComplete="off" helperText="The doctor signs in with it." value={login} onChange={(e) => setLogin(e.target.value)} />
           <TextField label="First password" required type="password" autoComplete="new-password" helperText="8 characters or more" value={password} onChange={(e) => setPassword(e.target.value)} />
         </>}
         <Pick label="Specialty" value={specialtyId} onChange={setSpecialty} options={specialties.map((s): [string, string] => [s.id, s.name])} />

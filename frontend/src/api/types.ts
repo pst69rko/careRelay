@@ -1,9 +1,9 @@
-export type Role = 'PATIENT' | 'DOCTOR' | 'ADMIN';
+export type Role = 'PATIENT' | 'DOCTOR' | 'ADMIN' | 'PLATFORM_ADMIN';
 
 export interface Me {
   userId: string;
   role: Role;
-  clinicId: string;
+  clinicId: string | null;
   clinicName: string;
   login: string;
   profile: { patientId?: string; alias?: string; doctorId?: string; displayName?: string; specialty?: string };
@@ -149,6 +149,8 @@ export interface Visit {
   earlierEntryId: string | null;
   openCase: boolean;
   version: number;
+  purpose: string | null;
+  messageStatus: string | null;
 }
 
 export interface TimelineItem {
@@ -184,7 +186,7 @@ export interface WaitEntry {
   to: string;
   localWindows: WaitWindow[];
   noticeMinutes: number;
-  channel: 'INBOX' | 'CALL';
+  channel: 'INBOX' | 'CALL' | 'WHATSAPP';
   optedIn: boolean;
   joinedAt: string;
   durationMinutes: number | null;
@@ -250,7 +252,7 @@ export interface BoardItem {
   endAt: string;
   slotStatus: string;
   visit: { id: string; patientAlias: string; patientId: string; status: string; version: number;
-    referenceCode: string; bookingChannel: string } | null;
+    referenceCode: string; bookingChannel: string; purpose?: string | null } | null;
   reservation: { id: string; kind: string; patientAlias: string; expiresAt: string; offerId: string | null;
     channel: string | null } | null;
   vacancy: { id: string; status: string; cause: string; reviewDueAt: string | null } | null;
@@ -272,7 +274,7 @@ export interface Roster {
   doctorName: string;
   date: string;
   items: { appointmentId: string; startAt: string; endAt: string; patientAlias: string; status: string;
-    version: number; flags: string[] }[];
+    version: number; flags: string[]; patientId: string; purpose: string | null }[];
   serverNow: string;
 }
 
@@ -293,6 +295,8 @@ export interface CallTask {
   entryType: string | null;
   version: number;
   createdAt: string;
+  note: string | null;
+  phone: string | null;
 }
 
 export interface Vacancy {
@@ -495,9 +499,127 @@ export interface Experiment {
   result: { params: SimParams; policies: SimPolicyResult[]; note: string };
 }
 
+/** `alias` is the name to show: the full name, or the alias of a patient who only uses the app. */
 export interface PatientSummary {
   id: string;
   alias: string;
+  whatsappNumber: string | null;
+  messages: 'ON' | 'OFF' | 'STOPPED';
+  visits: number;
+  lastVisitAt: string | null;
+  nextVisitAt: string | null;
+}
+
+export interface PatientRecord {
+  patient: PatientSummary;
+  upcoming: Visit[];
+  history: Visit[];
+}
+
+export interface Bill {
+  id: string;
+  number: string;
+  patientId: string;
+  patientName: string;
+  visitId: string;
+  visitReference: string;
+  visitAt: string;
+  doctorName: string;
+  status: 'UNPAID' | 'PART_PAID' | 'PAID' | 'CANCELLED';
+  total: number;
+  paid: number;
+  due: number;
+  createdAt: string;
+  cancelReason: string | null;
+  items: { description: string; quantity: number; unitPrice: number }[];
+  payments: { amount: number; method: string; at: string }[];
+}
+
+export interface Chat {
+  patientId: string;
+  patientName: string;
+  number: string;
+  lastText: string;
+  lastAt: string;
+  optedOut: boolean;
+}
+
+export interface Bubble {
+  id: string | null;
+  fromPatient: boolean;
+  text: string;
+  at: string;
+  status: string | null;
+  error: string | null;
+  buttons: ('ACCEPT' | 'DECLINE' | 'CALL_ME')[];
+  answered: string | null;
+}
+
+export interface DoctorHit {
+  doctorId: string;
+  doctorName: string;
+  specialty: string;
+  clinicId: string;
+  clinicName: string;
+  clinicKind: string;
+  addressLine: string | null;
+  city: string | null;
+  phone: string | null;
+  nextFreeAt: string | null;
+  matched: 'DOCTOR' | 'SPECIALTY' | 'CLINIC';
+}
+
+export interface ClinicHit {
+  clinicId: string;
+  name: string;
+  kind: string;
+  addressLine: string | null;
+  city: string | null;
+  phone: string | null;
+  specialties: string[];
+  doctors: number;
+}
+
+export interface ClinicForm {
+  kind: string;
+  name: string;
+  registrationNumber: string;
+  addressLine: string;
+  city: string;
+  phone: string;
+  specialtyIds: string[];
+  adminName: string;
+  adminEmail: string;
+  adminWhatsapp: string;
+}
+
+export interface RequestStatus {
+  status: 'PENDING' | 'NEEDS_INFO' | 'APPROVED' | 'REJECTED';
+  note: string | null;
+  form: ClinicForm;
+  specialties: string[];
+  passwordSet: boolean;
+  submittedAt: string;
+}
+
+export interface ClinicRequest extends RequestStatus {
+  id: string;
+  decidedAt: string | null;
+  version: number;
+  clinicId: string | null;
+  warnings: string[];
+}
+
+export interface PlatformClinic {
+  id: string;
+  name: string;
+  kind: string;
+  status: 'ACTIVE' | 'SUSPENDED';
+  city: string | null;
+  registrationNumber: string | null;
+  phone: string | null;
+  doctors: number;
+  visitsThisMonth: number;
 }
 
 export interface DemoClock {

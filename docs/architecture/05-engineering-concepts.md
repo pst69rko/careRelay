@@ -30,7 +30,7 @@ A study guide: each concept, one line on what it is, and where to see it in Care
 | AOP | Cross-cutting behaviour around methods (proxies) | Caching, transactions, method security | Built |
 | Actuator and Micrometer | Health endpoint, metrics, counters | `/actuator/health`; `carerelay.outbox.jobs` counter in `OutboxDispatcher` | Built |
 | OpenAPI | Contract generated from controllers | springdoc, Swagger UI in `dev` | Built |
-| Flyway | Versioned, reviewed SQL migrations; additive changes only | `db/migration/V1..V4` | Built |
+| Flyway | Versioned, reviewed SQL migrations; additive changes only | `db/migration/V1..V6` | Built |
 | Testcontainers | Real PostgreSQL 17 in every integration test | `IntegrationTest` | Built |
 
 ## Security
@@ -44,7 +44,9 @@ A study guide: each concept, one line on what it is, and where to see it in Care
 | HttpOnly, Secure, SameSite cookies | `SessionController.refreshCookie` |
 | CSRF vs XSS trade-offs | [03-security.md](03-security.md) section 5 |
 | Brute-force protection, timing-safe login | `AccountService.authenticate` |
-| Multi-tenancy by `clinic_id` | every query |
+| Multi-tenancy by `clinic_id`, enforced again by row-level security | every query; `TenantDataSource`, V6 ([ADR 0010](adr/0010-tenant-row-security.md)) |
+| Webhook signatures (HMAC-SHA256 over raw bytes) | `WebhookController` |
+| Hashed one-time links | `OnboardingService` |
 
 ## Concurrency and data integrity
 
@@ -55,6 +57,9 @@ A study guide: each concept, one line on what it is, and where to see it in Care
 | Optimistic locking (`version`, 412 `STALE_VERSION`) | Schedule publish, visit transitions, offers, cases | Built |
 | Database constraints as invariants | Exclusion constraint on slot ranges, partial unique indexes | Built (V1) |
 | Work queue with `FOR UPDATE SKIP LOCKED` and leases | `OutboxDispatcher.claim` | Built |
+| Advisory lock for "same patient typed twice" | `PatientService` | Built |
+| Gapless numbers through a row lock | `BillService` | Built |
+| Trigram index for search that forgives typing errors | `SearchService`, V5 | Built |
 | Idempotency keys | `IdempotencyGuard`, `request_result` ([ADR 0007](adr/0007-idempotency-keys.md)) | Built |
 
 ## Reliability
@@ -64,7 +69,11 @@ A study guide: each concept, one line on what it is, and where to see it in Care
 | Transactional outbox, at-least-once delivery, dedupe | `OutboxWriter`, `OutboxDispatcher` | Built |
 | Retries with backoff (15 s, 60 s), leases, dead-letter (FAILED + staff alert) | `OutboxDispatcher.fail` | Built |
 | Durable deadlines (stored, not timers), checked under lock | `expires_at` on reservations and offers; `ReservationExpirer` | Built |
-| Rate limiting | Login lockout; 10 holds per patient per 10 minutes | Built |
+| Rate limiting | Login lockout; 10 holds per patient per 10 minutes; token bucket per address on public pages | Built |
+| Circuit breaker, connect and read timeouts | `CloudApiGateway` | Built |
+| Transient or permanent failure decides retry or phone call | `WhatsAppGateway.Result`, `ProviderUnavailableException` | Built |
+| Idempotent consumer | `InboundProcessor` | Built |
+| Graceful degradation | A message that cannot be sent becomes a call for the clinic | Built |
 
 ## Architecture and design
 
@@ -75,13 +84,14 @@ A study guide: each concept, one line on what it is, and where to see it in Care
 | Design patterns | [04-design-patterns.md](04-design-patterns.md) |
 | Pure functional core (testable rules) | `SlotGenerator`, `RecoveryEngine`, `PolicySimulator` |
 | Sealed interfaces, records and pattern matching (Java 21) | `Deadline`, `NextStep`, `Outcome`; `switch` with record patterns in `RecoveryCoordinator` |
+| Feature flag, both positions tested | `carerelay.features.patient-app` ([ADR 0013](adr/0013-patient-app-switch.md)) |
 | Architecture Decision Records | [adr/](adr/) |
 
 ## Testing and operations
 
 | Concept | Where |
 |---|---|
-| Test pyramid: pure unit tests, Testcontainers integration tests, MockMvc API tests | `RecoveryEngineTest` (D/F/R tables), `PolicySimulatorTest`, `T01`-`T09` |
+| Test pyramid: pure unit tests, Testcontainers integration tests, MockMvc API tests | `RecoveryEngineTest` (D/F/R tables), `PolicySimulatorTest`, `T01`-`T14` |
 | Architecture tests | `ArchitectureTest` (ArchUnit), `ModularityTest` (Spring Modulith) |
 | Controllable time in tests and demo | `MutableClock` (tests), `OffsetClock` + `/demo/clock` (demo profile) |
 | Frontend tests with mocked API | Vitest + MSW |
