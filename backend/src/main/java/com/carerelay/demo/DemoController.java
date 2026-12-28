@@ -132,7 +132,7 @@ public class DemoController {
             history.seed(c);
             day.past(c);
         });
-        int slots = generation.runAll();
+        int slots = generation.run(c);
         day.ahead(c);
         return new ResetResult(slots);
     }

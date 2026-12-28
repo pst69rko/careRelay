@@ -106,7 +106,9 @@ describe('A patient’s page', () => {
     expect(await screen.findByText('Back pain')).toBeInTheDocument();
     expect(await screen.findByText('₹400.00 still to pay')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '₹700.00' }));
-    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Bill B-0001' })).getByRole('button', { name: 'Record payment' }));
+    const panel = within(await screen.findByRole('dialog', { name: 'Bill B-0001' }));
+    expect(panel.queryByRole('button', { name: /cancel/i })).not.toBeInTheDocument();
+    await userEvent.click(panel.getByRole('button', { name: 'Record payment' }));
     await waitFor(() => expect(paid).toEqual({ amount: 400, method: 'UPI' }));
   });
 });

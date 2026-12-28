@@ -9,7 +9,7 @@ CareRelay is a **modular monolith**: one Spring Boot 4.1 service (Java 21), one 
 | 1 | Correctness under concurrency | 50 patients press "confirm" on the same slot; exactly one visit exists afterwards | Row locks in a fixed order, `SELECT ... FOR UPDATE`, exclusion constraint on slot time ranges, optimistic `version` columns |
 | 2 | Recoverability | The server restarts while an offer is pending; the offer still expires and the next patient is offered on time | Deadlines stored in rows, transactional outbox, idempotent workers that re-read state |
 | 3 | Security | A patient cannot read another patient's visit, even by guessing ids | JWT resource server, role rules (`@PreAuthorize`), ownership checks in services that answer 404 |
-| 4 | Auditability | Staff can explain why patient B got the offer before patient C | Append-only `decision_event` written in the same transaction as each change |
+| 4 | Auditability | Staff can explain why patient B got the offer before patient C | Append-only `decision_event` written in the same transaction as each change; PostgreSQL refuses to change or delete it |
 | 5 | Evolvability | Add SMS delivery or a new ranking rule without touching booking | Ports and adapters, Strategy, Chain of Responsibility, module boundaries |
 | 6 | Observability | Follow one request from the browser to the database and its background job | `X-Trace-Id` per request, correlation id on audit and outbox rows, Micrometer metrics |
 

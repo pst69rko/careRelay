@@ -49,8 +49,6 @@ class BillController {
     public record PaymentBody(@NotNull @DecimalMin("0.01") @Digits(integer = 10, fraction = 2) BigDecimal amount,
                               @NotNull @Pattern(regexp = "CASH|UPI|CARD|OTHER") String method) {}
 
-    public record CancelBody(@NotBlank @Size(max = 200) String reason) {}
-
     @GetMapping
     List<BillView> list(@RequestParam(required = false) UUID patientId, @RequestParam(required = false) UUID visitId) {
         return bills.list(CurrentActor.require(), patientId, visitId);
@@ -71,13 +69,5 @@ class BillController {
         Actor actor = CurrentActor.require();
         return idempotency.execute(actor, "POST /admin/bills/payments", key, id, b,
                 () -> ResponseEntity.ok(bills.pay(actor, id, b.amount(), b.method())));
-    }
-
-    @PostMapping("/{id}/cancel")
-    ResponseEntity<Object> cancel(@PathVariable UUID id, @RequestHeader("Idempotency-Key") String key,
-                                  @Valid @RequestBody CancelBody b) {
-        Actor actor = CurrentActor.require();
-        return idempotency.execute(actor, "POST /admin/bills/cancel", key, id, b,
-                () -> ResponseEntity.ok(bills.cancel(actor, id, b.reason())));
     }
 }

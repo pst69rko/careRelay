@@ -143,3 +143,12 @@ Defaults built, not yet confirmed:
 - HO-5: "Did not come" is a reason to cancel, offered once the visit has started. No message is sent.
 - HO-6: The menu is Home, Front desk, Bookings, Patients, Settings. Freed times and Schedules are now part of Front desk and Bookings; old addresses redirect.
 - HO-7: The logo is a green cross. The red cross on white is a protected emblem.
+
+## Database rules (December 2026)
+
+Decided by Pratik on 28 December 2026 after a review of the database. How it works: [ADR 0017](architecture/adr/0017-rules-kept-by-the-database.md).
+
+- DB-1: A saved bill cannot be cancelled. Bills cancelled before this still show as cancelled.
+- DB-2: One person can be a patient at several clinics, with a separate record at each.
+- DB-3: A patient is on a doctor's waiting list once for any day. Built for new visits and earlier times alike: two entries may not share a day.
+- DB-4: Audit history cannot be changed or deleted. Default built: the same holds for bills and payments. The reset of a demo clinic is the one exception.

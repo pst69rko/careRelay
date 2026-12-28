@@ -44,7 +44,7 @@ A study guide: each concept, one line on what it is, and where to see it in Care
 | HttpOnly, Secure, SameSite cookies | `SessionController.refreshCookie` |
 | CSRF vs XSS trade-offs | [03-security.md](03-security.md) section 5 |
 | Brute-force protection, timing-safe login | `AccountService.authenticate` |
-| Multi-tenancy by `clinic_id`, enforced again by row-level security | every query; `TenantDataSource`, V6 ([ADR 0010](adr/0010-tenant-row-security.md)) |
+| Multi-tenancy by `clinic_id`, enforced again by row-level security | every query; `TenantDataSource`, V6, V8 ([ADR 0010](adr/0010-tenant-row-security.md)) |
 | Webhook signatures (HMAC-SHA256 over raw bytes) | `WebhookController` |
 | Hashed one-time links | `OnboardingService` |
 
@@ -59,6 +59,9 @@ A study guide: each concept, one line on what it is, and where to see it in Care
 | Work queue with `FOR UPDATE SKIP LOCKED` and leases | `OutboxDispatcher.claim` | Built |
 | Advisory lock for "same patient typed twice" | `PatientService` | Built |
 | Gapless numbers through a row lock | `BillService` | Built |
+| Composite foreign keys, so a row links only inside its clinic | V8 ([ADR 0017](adr/0017-rules-kept-by-the-database.md)) | Built |
+| Exclusion constraint on a date range: one place per doctor, patient and day | `wait_once_per_doctor_and_day`, V8 | Built |
+| Append-only tables through triggers | `keep_forever`, V8 | Built |
 | Trigram index for search that forgives typing errors | `SearchService`, V5 | Built |
 | Idempotency keys | `IdempotencyGuard`, `request_result` ([ADR 0007](adr/0007-idempotency-keys.md)) | Built |
 
@@ -95,7 +98,7 @@ A study guide: each concept, one line on what it is, and where to see it in Care
 
 | Concept | Where |
 |---|---|
-| Test pyramid: pure unit tests, Testcontainers integration tests, MockMvc API tests | `RecoveryEngineTest` (D/F/R tables), `PolicySimulatorTest`, `T01`-`T17` |
+| Test pyramid: pure unit tests, Testcontainers integration tests, MockMvc API tests | `RecoveryEngineTest` (D/F/R tables), `PolicySimulatorTest`, `T01`-`T18` |
 | Architecture tests | `ArchitectureTest` (ArchUnit), `ModularityTest` (Spring Modulith) |
 | Controllable time in tests and demo | `MutableClock` (tests), `OffsetClock` + `/demo/clock` (demo profile) |
 | Frontend tests with mocked API | Vitest + MSW |

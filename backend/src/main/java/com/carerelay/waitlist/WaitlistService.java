@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -110,14 +111,17 @@ public class WaitlistService {
                     "You are already asking for an earlier time for this visit.");
         }
         Instant now = time.now();
-        UUID id = jdbc.sql("""
+        String forType = type;
+        UUID entryDoctor = doctorId;
+        Integer minutes = duration;
+        UUID id = onceADay(() -> jdbc.sql("""
                 INSERT INTO wait_entry (clinic_id, patient_id, doctor_id, type, original_visit_id, duration_minutes,
                   range_from, range_to, notice_minutes, channel, purpose, joined_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
-                .params(actor.clinicId(), patientId, doctorId, type, req.originalVisitId(), duration, req.from(),
+                .params(actor.clinicId(), patientId, entryDoctor, forType, req.originalVisitId(), minutes, req.from(),
                         req.to(), notice, channel,
                         req.purpose() == null || req.purpose().isBlank() ? null : req.purpose().trim(), Timestamp.from(now))
-                .query(UUID.class).single();
+                .query(UUID.class).single());
         writeWindows(id, req.localWindows());
         audit.write(new DecisionEventWriter.Event(actor.clinicId(), actor.userId(), patientId, "WAIT_ENTRY", id,
                 "WAITLIST_JOINED", null, "ACTIVE", null, Map.of("type", type, "doctorId", doctorId.toString())));
@@ -169,10 +173,10 @@ public class WaitlistService {
         checkChannel(channel, e.patientId(), errors);
         if (!errors.isEmpty()) throw ApiException.invalid(errors);
         boolean optedIn = p.optedIn() != null ? p.optedIn() : e.optedIn();
-        jdbc.sql("""
+        onceADay(() -> jdbc.sql("""
                 UPDATE wait_entry SET range_from = ?, range_to = ?, notice_minutes = ?, channel = ?, opted_in = ?,
                   version = version + 1, updated_at = now() WHERE id = ?""")
-                .params(from, to, notice, channel, optedIn, id).update();
+                .params(from, to, notice, channel, optedIn, id).update());
         if (p.localWindows() != null) {
             jdbc.sql("DELETE FROM wait_window WHERE entry_id = ?").param(id).update();
             writeWindows(id, p.localWindows());
@@ -213,6 +217,17 @@ public class WaitlistService {
             errors.add(new ApiError.FieldError("channel", "INBOX, CALL or WHATSAPP"));
         } else if ("WHATSAPP".equals(channel) && !messenger.canReach(patientId)) {
             errors.add(new ApiError.FieldError("channel", "this patient has no WhatsApp number or has not agreed to messages"));
+        }
+    }
+
+    /** The constraint wait_once_per_doctor_and_day decides, so two requests at the same moment cannot both get in. */
+    private static <T> T onceADay(java.util.function.Supplier<T> write) {
+        try {
+            return write.get();
+        } catch (DataIntegrityViolationException e) {
+            if (!String.valueOf(e.getMessage()).contains("wait_once_per_doctor_and_day")) throw e;
+            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.ALREADY_WAITING,
+                    "This patient is already on this doctor's waiting list for one of these days.");
         }
     }
 

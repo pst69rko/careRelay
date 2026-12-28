@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Bills are records of what was charged and received; CareRelay moves no money. Payments are an append-only ledger and
- * the status is computed from it, so the two can never disagree. A wrong bill is cancelled with a reason, never edited.
+ * the status is computed from it, so the two can never disagree. A saved bill cannot be cancelled, changed or deleted, and
+ * PostgreSQL refuses it too (ADR 0017). CANCELLED only shows bills that were cancelled before that rule.
  */
 @Service
 public class BillService {
@@ -81,8 +82,7 @@ public class BillService {
                     .params(actor.clinicId(), v.patientId(), visitId, number, total, actor.userId(),
                             Timestamp.from(time.now())).query(UUID.class).single();
         } catch (DuplicateKeyException e) {
-            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.NAME_TAKEN,
-                    "This visit already has a bill. Cancel that one first if it is wrong.");
+            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.NAME_TAKEN, "This visit already has a bill.");
         }
         for (int i = 0; i < items.size(); i++) {
             Item item = items.get(i);
@@ -107,15 +107,6 @@ public class BillService {
         event(actor, b.patientId(), id, "BILL_PAYMENT", b.status(), after.status(),
                 Map.of("amount", amount.toPlainString(), "method", method));
         return after;
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public BillView cancel(Actor actor, UUID id, String reason) {
-        BillView b = lock(actor, id);
-        jdbc.sql("UPDATE bill SET cancelled_at = ?, cancelled_by = ?, cancel_reason = ? WHERE id = ?")
-                .params(Timestamp.from(time.now()), actor.userId(), reason.trim(), id).update();
-        event(actor, b.patientId(), id, "BILL_CANCELLED", b.status(), Status.CANCELLED, Map.of("reason", reason.trim()));
-        return get(actor, id);
     }
 
     private BillView lock(Actor actor, UUID id) {
