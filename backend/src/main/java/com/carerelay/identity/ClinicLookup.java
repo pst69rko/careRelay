@@ -22,11 +22,15 @@ public class ClinicLookup {
         this.props = props;
     }
 
+    public boolean active(UUID clinicId) {
+        return jdbc.sql("SELECT status = 'ACTIVE' FROM clinic WHERE id = ?").param(clinicId).query(Boolean.class).single();
+    }
+
     public UUID resolve(UUID requested) {
         if (requested != null) {
             return jdbc.sql("SELECT id FROM clinic WHERE id = ?").param(requested).query(UUID.class).optional()
                     .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, ErrorCode.LOGIN_FAILED,
-                            "Alias or password is not correct."));
+                            "The sign-in name or password is not correct."));
         }
         return jdbc.sql("SELECT id FROM clinic WHERE name = ? ORDER BY created_at LIMIT 1")
                 .param(props.defaultClinicName()).query(UUID.class).optional()

@@ -4,7 +4,7 @@ import com.carerelay.common.idempotency.IdempotencyGuard;
 import com.carerelay.common.security.Actor;
 import com.carerelay.common.security.CurrentActor;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotNull;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -35,14 +35,15 @@ public class WalkInController {
         return walkins.list(CurrentActor.require());
     }
 
-    public record AddBody(@NotBlank String alias, UUID doctorId, String note) {}
+    public record AddBody(String alias, UUID patientId, UUID doctorId, @Size(max = 200) String note) {}
 
     @PostMapping
     public ResponseEntity<Object> add(@RequestHeader(value = "Idempotency-Key", required = false) String key,
                                       @Valid @RequestBody AddBody b) {
         Actor actor = CurrentActor.require();
         return idempotency.execute(actor, "POST /admin/walkins", key, null, b,
-                () -> ResponseEntity.status(HttpStatus.CREATED).body(walkins.add(actor, b.alias(), b.doctorId(), b.note())));
+                () -> ResponseEntity.status(HttpStatus.CREATED).body(walkins.add(actor, b.alias(), b.patientId(),
+                        b.doctorId(), b.note())));
     }
 
     public record AssignBody(@NotNull UUID slotId) {}

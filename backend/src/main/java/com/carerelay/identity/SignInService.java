@@ -1,5 +1,6 @@
 package com.carerelay.identity;
 
+import com.carerelay.common.CareRelayProperties;
 import com.carerelay.common.audit.DecisionEventWriter;
 import com.carerelay.common.error.ApiException;
 import com.carerelay.common.error.ErrorCode;
@@ -32,10 +33,14 @@ public class SignInService {
     private final DecisionEventWriter audit;
     private final ClinicTime time;
     private final SecurityProperties props;
+    private final CareRelayProperties app;
+    private final ClinicLookup clinics;
 
     SignInService(AccountService accounts, AuthSessions sessions, RefreshTokens refreshTokens,
                   AccessTokenIssuer accessTokens, DecisionEventWriter audit, ClinicTime time,
-                  SecurityProperties props) {
+                  SecurityProperties props, CareRelayProperties app, ClinicLookup clinics) {
+        this.app = app;
+        this.clinics = clinics;
         this.accounts = accounts;
         this.sessions = sessions;
         this.refreshTokens = refreshTokens;
@@ -51,6 +56,7 @@ public class SignInService {
     @Transactional
     public TokenPair signIn(UUID clinicId, String login, String password) {
         Actor actor = accounts.authenticate(clinicId, login, password); // own transaction: lockout counters
+        checkAllowed(actor);
         UUID sessionId = sessions.open(actor.clinicId(), actor.userId());
         return pair(actor, sessionId);
     }
@@ -77,8 +83,27 @@ public class SignInService {
         if (!t.sessionActive() || !t.expiresAt().isAfter(now)) throw sessionEnded();
         // role, clinic and profile are re-read here, so a changed or disabled account takes effect at refresh
         Actor actor = accounts.loadActor(t.userId()).orElseThrow(SignInService::sessionEnded);
+        checkAllowed(actor);
         refreshTokens.markUsed(t.id());
         return pair(actor, t.sessionId());
+    }
+
+    /** Checked after the password, so a stranger learns nothing about a clinic or the switch. */
+    private void checkAllowed(Actor actor) {
+        if (actor.isPatient() && !app.features().patientApp()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, ErrorCode.PATIENT_APP_OFF,
+                    "Patients cannot sign in at the moment. Please call your clinic.");
+        }
+        if (actor.clinicId() != null && !clinics.active(actor.clinicId())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, ErrorCode.CLINIC_SUSPENDED,
+                    "This clinic is suspended. Please contact CareRelay.");
+        }
+    }
+
+    /** Suspending a clinic ends every session of its users at once. */
+    @Transactional
+    public void endSessionsOf(UUID clinicId) {
+        sessions.revokeClinic(clinicId);
     }
 
     @Transactional

@@ -123,7 +123,7 @@ public class BookingService {
                     throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.RATE_LIMITED,
                             "Too many holds in a short time. Wait a few minutes and try again.");
                 }
-                checkSlotBookable(t.slot(), now);
+                checkSlotBookable(t.slot(), now, cutoffFor(t.actor()));
                 checkNoLiveReservation(t.patientId());
                 if (t.prior() != null) checkPrior(t, t.slot());
                 checkNoOverlap(t.patientId(), t.slot(), t.prior() == null ? null : t.prior().id());
@@ -131,7 +131,7 @@ public class BookingService {
 
             @Override
             protected HoldView apply(HoldTarget t, Instant now) {
-                Instant expires = min(now.plus(props.holdTtl()), t.slot().start().minus(props.bookingCutoff()));
+                Instant expires = min(now.plus(props.holdTtl()), t.slot().start().minus(cutoffFor(t.actor())));
                 UUID id = insertReservation(t.slot(), t.patientId(), "HOLD", t.prior() == null ? null : t.prior().id(),
                         t.caseId(), t.actor().userId(), expires);
                 store.moveSlot(t.slot().id(), Set.of("AVAILABLE"), "HELD");
@@ -152,7 +152,7 @@ public class BookingService {
         if (actor.isDoctor()) throw ApiException.notFound();
         record Extra(Instant start, Instant end, UUID doctorId, String doctor, String location, String alias) {}
         Extra x = jdbc.sql("""
-                SELECT s.start_at, s.end_at, d.id, d.display_name, l.name, p.alias
+                SELECT s.start_at, s.end_at, d.id, d.display_name, l.name, p.display_name
                 FROM slot s JOIN doctor d ON d.id = s.doctor_id JOIN location l ON l.id = s.location_id
                 JOIN patient p ON p.id = ? WHERE s.id = ?""")
                 .params(r.patientId(), r.slotId())
@@ -174,10 +174,10 @@ public class BookingService {
     // Confirm (F15) and the shared consume step
     // =========================================================================================================
 
-    public Booked confirm(Actor actor, UUID holdId) {
+    public Booked confirm(Actor actor, UUID holdId, String purpose) {
         ReservationRow r = store.findReservation(actor.clinicId(), holdId).orElseThrow(ApiException::notFound);
         if (!"HOLD".equals(r.kind())) throw ApiException.notFound();
-        return consume(actor, holdId, null, null);
+        return consume(actor, holdId, null, null, purpose);
     }
 
     /**
@@ -188,6 +188,11 @@ public class BookingService {
      * @param causeCode       why the visit exists (e.g. EARLIER_OFFER); null derives it
      */
     public Booked consume(Actor actor, UUID reservationId, String channelOverride, String causeCode) {
+        return consume(actor, reservationId, channelOverride, causeCode, null);
+    }
+
+    /** @param purpose why the patient comes; null keeps the purpose of the visit being moved, if any */
+    public Booked consume(Actor actor, UUID reservationId, String channelOverride, String causeCode, String purpose) {
         record Target(ReservationRow resv, SlotRow slot, VisitRow prior) {}
         return new BookingCommand<Target, Booked>(time::now) {
             @Override
@@ -228,7 +233,8 @@ public class BookingService {
                             "Your hold has ended and the time was released. Please choose a time again.", null,
                             "REFRESH", null);
                 }
-                if (!t.slot().start().isAfter(now.plus(props.bookingCutoff()))) {
+                Duration cutoff = "HOLD".equals(r.kind()) ? cutoffFor(actor) : props.bookingCutoff();
+                if (!t.slot().start().isAfter(now.plus(cutoff))) {
                     throw new ApiException(HttpStatus.CONFLICT, ErrorCode.CUTOFF_PASSED,
                             "It is too close to the start time to book.");
                 }
@@ -248,13 +254,13 @@ public class BookingService {
 
             @Override
             protected Booked apply(Target t, Instant now) {
-                return book(actor, t.resv(), t.slot(), t.prior(), now, channelOverride, causeCode);
+                return book(actor, t.resv(), t.slot(), t.prior(), now, channelOverride, causeCode, purpose);
             }
         }.run();
     }
 
     private Booked book(Actor actor, ReservationRow r, SlotRow slot, VisitRow prior, Instant now,
-                        String channelOverride, String causeCode) {
+                        String channelOverride, String causeCode, String purpose) {
         String channel = channelOverride != null ? channelOverride : switch (r.kind()) {
             case "OFFER" -> "WAITLIST";
             case "PROPOSAL" -> "PROPOSAL";
@@ -267,7 +273,7 @@ public class BookingService {
         UUID vacancyId = jdbc.sql("SELECT id FROM vacancy WHERE slot_id = ? AND status IN ('RECOVERY','PUBLIC')")
                 .param(slot.id()).query(UUID.class).optional().orElse(null);
         UUID visitId = insertVisit(slot, r.patientId(), prior == null ? null : prior.id(), actor.userId(), channel,
-                vacancyId, cause);
+                vacancyId, cause, purpose == null || purpose.isBlank() ? null : purpose.trim());
         store.closeReservationConsumed(r.id(), now);
         store.moveSlot(slot.id(), Set.of("HELD", "OFFERED"), "BOOKED");
         String reference = jdbc.sql("SELECT reference_code FROM appointment WHERE id = ?").param(visitId)
@@ -606,7 +612,7 @@ public class BookingService {
         slot = store.lockSlot(slotId);
         VisitRow prior = store.lockVisit(visitId);
         Instant now = time.now();
-        checkSlotBookable(slot, now);
+        checkSlotBookable(slot, now, props.bookingCutoff());
         checkNoLiveReservation(prior.patientId());
         HoldTarget t = new HoldTarget(actor, prior.patientId(), slot, prior, caseId);
         checkPrior(t, slot);
@@ -634,10 +640,16 @@ public class BookingService {
         return requested;
     }
 
-    private void checkSlotBookable(SlotRow slot, Instant now) {
-        if (!slot.start().isAfter(now.plus(props.bookingCutoff()))) {
-            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.CUTOFF_PASSED,
-                    "This time starts in 20 minutes or less, so it can no longer be booked.");
+    /** Patients book up to 20 minutes ahead; staff see who is in the waiting room and may book until the start. */
+    private Duration cutoffFor(Actor actor) {
+        return actor.isAdmin() ? Duration.ZERO : props.bookingCutoff();
+    }
+
+    private void checkSlotBookable(SlotRow slot, Instant now, Duration cutoff) {
+        if (!slot.start().isAfter(now.plus(cutoff))) {
+            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.CUTOFF_PASSED, cutoff.isZero()
+                    ? "This time has already started, so it can no longer be booked."
+                    : "This time starts in 20 minutes or less, so it can no longer be booked.");
         }
         if (!"AVAILABLE".equals(slot.status())) throw slotTaken();
     }
@@ -717,7 +729,7 @@ public class BookingService {
 
     /** A-15: reference CR-XXXX-XX from unambiguous characters, unique per clinic (retry on the rare clash). */
     private UUID insertVisit(SlotRow slot, UUID patientId, UUID priorId, UUID actorId, String channel,
-                             UUID vacancyId, String cause) {
+                             UUID vacancyId, String cause, String purpose) {
         for (int attempt = 0; attempt < 5; attempt++) {
             String ref = "CR-" + code(4) + "-" + code(2);
             Optional<UUID> id;
@@ -725,12 +737,13 @@ public class BookingService {
                 id = jdbc.sql("""
                         INSERT INTO appointment (clinic_id, slot_id, patient_id, doctor_id, start_at, end_at, status,
                           prior_id, reference_code, booked_by, booking_channel, source_vacancy_id, cause_code,
-                          created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, 'BOOKED', ?, ?, ?, ?, ?, ?, ?, ?)
+                          purpose, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, 'BOOKED', ?, ?, ?, ?, ?, ?,
+                          COALESCE(?, (SELECT old.purpose FROM appointment old WHERE old.id = ?)), ?, ?)
                         ON CONFLICT (clinic_id, reference_code) DO NOTHING RETURNING id""")
                         .params(slot.clinicId(), slot.id(), patientId, slot.doctorId(), Timestamp.from(slot.start()),
                                 Timestamp.from(slot.end()), priorId, ref, actorId, channel, vacancyId, cause,
-                                Timestamp.from(time.now()), Timestamp.from(time.now()))
+                                purpose, priorId, Timestamp.from(time.now()), Timestamp.from(time.now()))
                         .query(UUID.class).optional();
             } catch (DataIntegrityViolationException e) {
                 // exclusion constraints are the last line of defence: one booking per slot, one patient per time
@@ -753,7 +766,7 @@ public class BookingService {
     // =========================================================================================================
 
     AffectedVisit affected(VisitRow v) {
-        String alias = jdbc.sql("SELECT alias FROM patient WHERE id = ?").param(v.patientId()).query(String.class)
+        String alias = jdbc.sql("SELECT display_name FROM patient WHERE id = ?").param(v.patientId()).query(String.class)
                 .single();
         return new AffectedVisit(v.id(), v.patientId(), alias, time.local(v.start()), time.local(v.end()), v.status(),
                 v.referenceCode());

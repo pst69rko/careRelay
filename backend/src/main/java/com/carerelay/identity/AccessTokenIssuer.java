@@ -43,9 +43,9 @@ class AccessTokenIssuer {
                 .issuedAt(now)
                 .expiresAt(exp)
                 .claim(JwtClaims.SESSION_ID, sessionId.toString())
-                .claim(JwtClaims.CLINIC_ID, actor.clinicId().toString())
                 .claim(JwtClaims.ROLE, actor.role().name())
                 .claim(JwtClaims.LOGIN, actor.login());
+        if (actor.clinicId() != null) claims.claim(JwtClaims.CLINIC_ID, actor.clinicId().toString());
         if (actor.patientId() != null) claims.claim(JwtClaims.PATIENT_ID, actor.patientId().toString());
         if (actor.doctorId() != null) claims.claim(JwtClaims.DOCTOR_ID, actor.doctorId().toString());
         JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).type("JWT").build();

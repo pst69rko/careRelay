@@ -10,7 +10,7 @@ import { tokens } from '../../theme';
 
 const OPEN: [string, string][] = [
   ['/inbox/offers/', 'See the offer'], ['/inbox/proposals/', 'See the new time'], ['/visits/', 'View visit'],
-  ['/admin/cases', 'See the visits'], ['/admin/vacancies', 'See freed times'], ['/admin/ops', 'See operations'],
+  ['/admin/patients/', 'See the patient'], ['/admin/cases', 'See the visits'], ['/admin/vacancies', 'See freed times'], ['/admin/ops', 'See operations'],
 ];
 
 /** /inbox (F37): the private simulated inbox. Nothing here leaves the system. */

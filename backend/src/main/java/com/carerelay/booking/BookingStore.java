@@ -41,9 +41,10 @@ class BookingStore {
 
     // ---- locks (fixed order) ------------------------------------------------------------------------------
 
-    /** Doctor row lock: serializes bookings, schedule publication and absences for one doctor. */
+    /** Doctor row lock (true when the doctor and the clinic take bookings): serializes bookings, schedule publication and absences for one doctor. */
     boolean lockDoctor(UUID doctorId) {
-        return jdbc.sql("SELECT active FROM doctor WHERE id = ? FOR UPDATE").param(doctorId)
+        return jdbc.sql("SELECT d.active AND c.status = 'ACTIVE' FROM doctor d JOIN clinic c ON c.id = d.clinic_id "
+                        + "WHERE d.id = ? FOR UPDATE OF d").param(doctorId)
                 .query(Boolean.class).optional().orElseThrow(ApiException::notFound);
     }
 

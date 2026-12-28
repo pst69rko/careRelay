@@ -64,7 +64,7 @@ public class ProposalService {
         if (!props.features().proposals()) throw ApiException.notFound();
         record Open(UUID caseId, UUID visitId, UUID patientId, String alias, UUID doctorId, Instant start, Instant end) {}
         List<Open> cases = jdbc.sql("""
-                SELECT c.id, a.id, a.patient_id, p.alias, a.doctor_id, a.start_at, a.end_at
+                SELECT c.id, a.id, a.patient_id, p.display_name, a.doctor_id, a.start_at, a.end_at
                 FROM disruption_case c JOIN appointment a ON a.id = c.source_visit_id JOIN patient p ON p.id = a.patient_id
                 WHERE c.clinic_id = :clinic AND c.status = 'OPEN' AND (CAST(:absence AS uuid) IS NULL OR c.absence_id = :absence)
                   AND NOT EXISTS (SELECT 1 FROM reservation r WHERE r.case_id = c.id AND r.state = 'ACTIVE')

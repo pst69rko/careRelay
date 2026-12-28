@@ -52,7 +52,7 @@ export function HoldReview() {
           <Typography variant="h2" id="hold-title" sx={{ fontSize: 36, mt: 3 }}>{staff ? (move ? 'Visit moved' : 'Visit booked') : move ? 'Your visit is moved' : 'You are booked'}</Typography>
           <Typography sx={{ mt: 1.5, fontSize: 18 }}>{dayAt(h.startAt)} with {h.doctorName}</Typography>
           <Typography color="textSecondary" sx={{ mt: 0.5 }}>
-            {reference && `Reference ${reference}. `}A confirmation is in {staff ? `${h.patientAlias}'s` : 'your'} inbox.
+            {reference && `Reference ${reference}. `}{staff ? `${h.patientAlias} is told about it.` : 'A confirmation is in your inbox.'}
           </Typography>
           <Button variant="contained" sx={{ mt: 3.5 }} onClick={done}>Done</Button>
         </>

@@ -38,7 +38,7 @@ public class CallTaskService {
     public record TaskView(UUID id, String kind, String status, OffsetDateTime dueAt, int attempts, String outcome,
                            UUID offerId, String offerStatus, UUID vacancyId, UUID patientId, String patientAlias,
                            OffsetDateTime slotStart, String doctorName, String entryType, int version,
-                           OffsetDateTime createdAt) {}
+                           OffsetDateTime createdAt, String note, String phone) {}
 
     public record TaskList(List<TaskView> items, OffsetDateTime serverNow) {}
 
@@ -47,8 +47,8 @@ public class CallTaskService {
         String filter = status == null || status.isBlank() ? "" : " AND t.status = :status";
         var stmt = jdbc.sql("""
                 SELECT t.id, t.kind, t.status, t.due_at, t.attempts, t.outcome, t.offer_id, o.status,
-                  COALESCE(t.vacancy_id, o.vacancy_id), t.patient_id, p.alias, s.start_at, d.display_name, w.type,
-                  t.version, t.created_at
+                  COALESCE(t.vacancy_id, o.vacancy_id), t.patient_id, p.display_name, s.start_at, d.display_name, w.type,
+                  t.version, t.created_at, t.note, p.whatsapp_number
                 FROM call_task t LEFT JOIN offer o ON o.id = t.offer_id LEFT JOIN wait_entry w ON w.id = o.wait_entry_id
                 LEFT JOIN vacancy v ON v.id = COALESCE(t.vacancy_id, o.vacancy_id) LEFT JOIN slot s ON s.id = v.slot_id
                 LEFT JOIN doctor d ON d.id = s.doctor_id LEFT JOIN patient p ON p.id = t.patient_id
@@ -60,7 +60,8 @@ public class CallTaskService {
                 rs.getInt(5), rs.getString(6), rs.getObject(7, UUID.class), rs.getString(8),
                 rs.getObject(9, UUID.class), rs.getObject(10, UUID.class), rs.getString(11),
                 rs.getTimestamp(12) == null ? null : time.local(rs.getTimestamp(12).toInstant()), rs.getString(13),
-                rs.getString(14), rs.getInt(15), time.local(rs.getTimestamp(16).toInstant()))).list();
+                rs.getString(14), rs.getInt(15), time.local(rs.getTimestamp(16).toInstant()),
+                rs.getString(17), rs.getString(18))).list();
         return new TaskList(items, time.serverNow());
     }
 

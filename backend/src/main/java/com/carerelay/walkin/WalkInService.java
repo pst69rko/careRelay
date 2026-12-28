@@ -8,10 +8,8 @@ import com.carerelay.common.error.ErrorCode;
 import com.carerelay.common.security.Actor;
 import com.carerelay.common.time.ClinicTime;
 import com.carerelay.identity.AccountService;
-import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.OffsetDateTime;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -36,7 +34,6 @@ public class WalkInService {
     private final ClinicTime time;
     private final CareRelayProperties props;
     private final DecisionEventWriter audit;
-    private final SecureRandom random = new SecureRandom();
 
     public WalkInService(JdbcClient jdbc, BookingService booking, AccountService accounts, ClinicTime time,
                          CareRelayProperties props, DecisionEventWriter audit) {
@@ -59,7 +56,7 @@ public class WalkInService {
         enabled();
         List<WalkInView> items = jdbc.sql("""
                 SELECT w.id, CAST(CASE WHEN w.status = 'WAITING' THEN row_number() OVER (PARTITION BY w.status
-                  ORDER BY w.arrived_at, w.id) ELSE 0 END AS int), w.patient_id, p.alias, w.doctor_id, d.display_name,
+                  ORDER BY w.arrived_at, w.id) ELSE 0 END AS int), w.patient_id, p.display_name, w.doctor_id, d.display_name,
                   w.note, w.status, w.arrived_at, w.assigned_visit_id, a.start_at, w.version
                 FROM walk_in w JOIN patient p ON p.id = w.patient_id LEFT JOIN doctor d ON d.id = w.doctor_id
                 LEFT JOIN appointment a ON a.id = w.assigned_visit_id
@@ -74,16 +71,11 @@ public class WalkInService {
         return new Queue(items, time.serverNow());
     }
 
-    /** Adds an arrival. An unknown alias gets a new patient record (sign-in can be set up later by reception). */
+    /** Adds an arrival: a known patient by id, or an alias (an unknown alias gets a new patient record). */
     @Transactional(propagation = Propagation.MANDATORY)
-    public WalkInView add(Actor actor, String alias, UUID doctorId, String note) {
+    public WalkInView add(Actor actor, String alias, UUID knownPatient, UUID doctorId, String note) {
         enabled();
-        if (alias == null || !alias.matches("[A-Za-z0-9_-]{3,32}")) {
-            throw ApiException.invalid("alias", "use 3 to 32 letters, digits, - or _");
-        }
-        UUID patientId = jdbc.sql("SELECT id FROM patient WHERE clinic_id = ? AND lower(alias) = lower(?)")
-                .params(actor.clinicId(), alias).query(UUID.class).optional()
-                .orElseGet(() -> accounts.registerPatient(actor.clinicId(), alias, randomPassword()).patientId());
+        UUID patientId = knownPatient != null ? inClinic(actor, knownPatient) : byAlias(actor, alias);
         UUID id;
         try {
             id = jdbc.sql("""
@@ -108,7 +100,7 @@ public class WalkInService {
             throw new ApiException(HttpStatus.CONFLICT, ErrorCode.INVALID_TRANSITION, "This walk-in is not waiting.");
         }
         var hold = booking.hold(actor, new BookingService.HoldRequest(slotId, null, w.patientId(), null));
-        var booked = booking.consume(actor, hold.holdId(), "WALK_IN", "WALK_IN");
+        var booked = booking.consume(actor, hold.holdId(), "WALK_IN", "WALK_IN", w.note());
         jdbc.sql("""
                 UPDATE walk_in SET status = 'ASSIGNED', assigned_visit_id = ?, closed_at = ?, version = version + 1,
                   updated_at = now() WHERE id = ? AND status = 'WAITING'""")
@@ -134,13 +126,22 @@ public class WalkInService {
                 .orElseThrow(ApiException::notFound);
     }
 
-    private void enabled() {
-        if (!props.features().walkins()) throw ApiException.notFound();
+    private UUID inClinic(Actor actor, UUID patientId) {
+        return jdbc.sql("SELECT id FROM patient WHERE id = ? AND clinic_id = ?").params(patientId, actor.clinicId())
+                .query(UUID.class).optional().orElseThrow(ApiException::notFound);
     }
 
-    private String randomPassword() {
-        byte[] b = new byte[24];
-        random.nextBytes(b);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
+    private UUID byAlias(Actor actor, String alias) {
+        if (alias == null || !alias.matches("[A-Za-z0-9_-]{3,32}")) {
+            throw ApiException.invalid("alias", "use 3 to 32 letters, digits, - or _");
+        }
+        return jdbc.sql("SELECT id FROM patient WHERE clinic_id = ? AND lower(alias) = lower(?)")
+                .params(actor.clinicId(), alias).query(UUID.class).optional()
+                .orElseGet(() -> accounts.addPatient(actor.clinicId(), alias,
+                        new AccountService.Contact(null, null, false, actor.userId())).patientId());
+    }
+
+    private void enabled() {
+        if (!props.features().walkins()) throw ApiException.notFound();
     }
 }

@@ -92,7 +92,12 @@ If an attacker copies a refresh token and uses it, the real user's next refresh 
 | Privilege escalation at registration | The role is fixed to PATIENT in SQL; a `role` field in the body is ignored |
 | Stale permissions | Role and clinic are re-read from the database on every refresh, so a disabled or changed account takes effect within 15 minutes |
 | Token replay after logout | `sid` validator; cache evicted on logout |
-| Cross-tenant access | `clinic_id` from the token on every query |
+| Cross-tenant access | `clinic_id` from the token on every query, and row-level security in PostgreSQL behind it ([ADR 0010](adr/0010-tenant-row-security.md)) |
+| Forged WhatsApp webhook | HMAC-SHA256 signature over the raw body, compared in constant time; replays act once |
+| Guessing a clinic request link | 256 random bits, only the SHA-256 hash stored, with an expiry |
+| Scraping or flooding public pages | Token bucket per address: 120 reads a minute, 20 writes an hour |
+| Reading patient records without a trace | Opening a patient's record is written to `decision_event`; a doctor sees only their own visits with the patient |
+| A platform administrator reading patients | The role belongs to no clinic and has no patient endpoint |
 | Leaking tokens through caches | `Cache-Control: no-store` on token responses |
 
 ## 8. Optional next step: Google sign-in (OAuth2 Client)

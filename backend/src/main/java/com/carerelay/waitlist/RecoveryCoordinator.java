@@ -73,6 +73,7 @@ public class RecoveryCoordinator {
         booking.lockForRecovery(peek.get().doctorId(), null);
         VacancyRow v = store.vacancy(vacancyId).orElseThrow();
         if (!"RECOVERY".equals(v.status())) return new Outcome.NothingToDo("vacancy is " + v.status());
+        if (!store.clinicActive(v.clinicId())) return new Outcome.NothingToDo("the clinic is suspended");
         if (store.hasPendingOffer(v.id())) return new Outcome.NothingToDo("an offer is pending");
 
         Set<UUID> excludedUnderLock = new HashSet<>();
@@ -102,6 +103,11 @@ public class RecoveryCoordinator {
                     r.skipped().forEach(s -> logSkip(v.id(), s.id(), "TOO_LITTLE_TIME", now));
                     releaseToPublic(v, now, "NO_ELIGIBLE_CANDIDATE");
                     return new Outcome.Released();
+                }
+                case NextStep.WaitUntil w -> {
+                    outbox.enqueue(new OutboxWriter.Job(v.clinicId(), "RECOVERY_NEXT", "VACANCY", v.id(), 1,
+                            "RECOVERY_NEXT:quiet:" + v.id() + ":" + w.at(), Map.of("vacancyId", v.id().toString()), w.at()));
+                    return new Outcome.Waiting();
                 }
                 case NextStep.AwaitStartThenUnfilled a -> {
                     return new Outcome.Waiting();

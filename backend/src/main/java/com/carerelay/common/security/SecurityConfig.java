@@ -1,5 +1,6 @@
 package com.carerelay.common.security;
 
+import com.carerelay.common.CareRelayProperties;
 import com.carerelay.common.error.ApiError;
 import com.carerelay.common.error.ErrorCode;
 import com.carerelay.common.web.TraceIdFilter;
@@ -47,7 +48,7 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http, JsonMapper json) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http, JsonMapper json, CareRelayProperties props) throws Exception {
         PathPatternRequestMatcher.Builder path = PathPatternRequestMatcher.withDefaults();
         RequestMatcher cookieEndpoints = new OrRequestMatcher(
                 path.matcher(HttpMethod.POST, "/api/v1/session"),
@@ -70,12 +71,15 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/patients", "/api/v1/session", "/api/v1/session/refresh")
                     .permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/session/csrf", "/.well-known/jwks.json").permitAll()
+                // onboarding requests, the clinic directory and the WhatsApp webhook (which checks Meta's signature)
+                .requestMatchers("/api/v1/public/**", "/api/v1/whatsapp/webhook").permitAll()
+                .requestMatchers("/api/v1/platform/**").hasRole("PLATFORM_ADMIN")
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                 .requestMatchers("/api/**", "/actuator/**").authenticated()
                 .anyRequest().permitAll())
             .oauth2ResourceServer(rs -> rs
-                .jwt(jwt -> jwt.jwtAuthenticationConverter(new ActorJwtConverter()))
+                .jwt(jwt -> jwt.jwtAuthenticationConverter(new ActorJwtConverter(props.features().patientApp())))
                 .authenticationEntryPoint(unauthenticated)
                 .accessDeniedHandler(forbidden))
             .exceptionHandling(e -> e.authenticationEntryPoint(unauthenticated).accessDeniedHandler(forbidden))

@@ -1,7 +1,8 @@
 # CareRelay
 
-Clinic appointment booking with cancellation recovery. A portfolio build for one fictional outpatient clinic
-(Asia/Kolkata), with patient, doctor and reception (admin) roles. All data is made up.
+Appointment booking for clinics and hospitals, with cancellation recovery. A hospital administrator books for
+patients, and patients hear about their visits on WhatsApp. A portfolio build for India (Asia/Kolkata); all clinics,
+people and numbers are made up.
 
 The build follows the *CareRelay 2.0 Complete Build Spec*. Open decisions and assumptions are in
 [docs/decisions.md](docs/decisions.md). The engineering design (HLD, LLD, security, design patterns,
@@ -9,7 +10,28 @@ concepts and ADRs, with Mermaid diagrams) is in [docs/architecture](docs/archite
 
 ## What works
 
-Everything in the build spec's P0 (BR01-BR09) and P1 (BR10), end to end in the API and the browser.
+**Anyone, without an account**
+- Search by specialty, clinic, hospital or doctor. It forgives typing errors and knows everyday words ("skin docter",
+  "bone doctor"). A doctor's result shows the clinic, the specialty and the next free time.
+- Ask for a clinic or hospital to join, and follow the request on a private link.
+
+**Platform administrator**
+- Approves, declines or asks for more information; an approved clinic gets its own administrator account. Can suspend
+  and resume a clinic.
+
+**Hospital administrator** (front desk, patients, to do, schedules, clinic)
+- Books, moves and cancels for patients of their own clinic only. A name, a WhatsApp number and the reason for the visit
+  are required.
+- Each patient's page: upcoming and past visits, why they came, and their bills with payments and what is still due.
+- Waiting list by WhatsApp: when a visit is cancelled, the next patient gets *Accept* and *No thanks* buttons and 15
+  minutes to answer. Whoever cannot be reached appears on the call list with the text to read out.
+- WhatsApp is simulated on a phone inside the app. Sending real messages is a setting:
+  [going live with WhatsApp](docs/architecture/06-whatsapp-go-live.md).
+
+**The patient app is one switch.** It is on now. `PATIENT_APP_ENABLED=false` turns it off at go-live: patients can no
+longer register or sign in, search stays open, and turning it back on restores everything.
+
+The build spec's P0 (BR01-BR09) and P1 (BR10) also work end to end:
 
 **Patients**
 - Find a time, hold it for 5 minutes (countdown from server time), confirm, get a reference like `CR-7K2M-QX`.
@@ -28,7 +50,7 @@ Everything in the build spec's P0 (BR01-BR09) and P1 (BR10), end to end in the A
 - Weekly hours: switch days on or off, set periods, breaks and visit length, and choose the first day. The effect on
   published times is shown while editing, and hours that would drop a booked time cannot be published.
 
-**Reception (admin)**: five menu entries (Front desk, To do, Schedules, Reports, Settings).
+**Front desk details**
 - Front desk: the day as a time line, one row per doctor, coloured by state; check in, undo, no-show, left unseen;
   book for a patient (both identities recorded).
 - Calls: phone offers with their deadline and call outcomes; late-cancel alerts; overdue reviews.
@@ -46,6 +68,14 @@ Everything in the build spec's P0 (BR01-BR09) and P1 (BR10), end to end in the A
 - Every booking write takes row locks in one fixed order and re-reads the clock after locking; database
   constraints back every invariant. Idempotency keys make retries safe. Live updates over Server-Sent Events.
 - The five open guesses (A-01 to A-05) are plain settings in `application.yml`, so changing one is a config change.
+
+| Search | Book for a patient | Patient page |
+|---|---|---|
+| ![Search](docs/screenshots/30-search.png) | ![Book for a patient](docs/screenshots/31-book-for-patient.png) | ![Patient](docs/screenshots/32-patient.png) |
+
+| WhatsApp offer | Bill | Clinic request |
+|---|---|---|
+| ![WhatsApp](docs/screenshots/33-whatsapp-offer.png) | ![Bill](docs/screenshots/34-bill.png) | ![Request](docs/screenshots/35-clinic-request.png) |
 
 | Find a time | Hold a time | Exclusive offer |
 |---|---|---|
@@ -130,9 +160,13 @@ All demo accounts use the password you set in `CARERELAY_DEMO_PASSWORD`.
 |---|---|
 | `P001` to `P100` | Patients |
 | `rao` (Dr Rao, General Medicine), `iyer` (Dr Iyer, Dermatology) | Doctors: Mon-Fri 09:00-12:00 (break 10:00-10:30) and 14:00-17:00 |
-| `reception` | Administrator (reception) |
+| `reception` | Hospital administrator of CareRelay Demo Clinic, Pune |
+| `admin@sunrise.example` | Hospital administrator of Sunrise Hospital, Pune |
+| `admin@greenleaf.example` | Hospital administrator of Green Leaf Skin Clinic, Mumbai |
+| `platform@carerelay.example` | Platform administrator, with two requests waiting |
 
-You can also create a new patient account on the *Create an account* page.
+You can also create a new patient account from *Sign in > Create patient account*. A WhatsApp number that ends in 0000
+behaves as "not on WhatsApp", to show the call list.
 
 ### Stop or reset
 
@@ -162,6 +196,13 @@ npm test
 | `T07AbsenceCasesTest` | Blocking two days with 25 visits: exactly 25 cases, no bookable blocked slot, no offers; repeating changes nothing; lifting with open cases is refused. |
 | `T08OutboxAndReportTest` | A worker that dies after claiming a job: the confirmation still appears exactly once. An offer that expired while the worker was down is never delivered. The spec 18 example gives 70% and 55%. |
 | `T09WalkInAndLiveTest` | A walk-in stays queued while someone holds the last slot; the live stream opens and the board re-read is authoritative. |
+| `T10OnboardingTest` | A clinic asks, is asked back, is approved and signs in; only a platform administrator decides; a decision on an old version is refused; a suspended clinic is shut out. |
+| `T11WhatsAppTest` | Booking and cancelling send messages; Accept books once even if delivered twice; no consent or a refused number becomes a call; quiet hours; a webhook without a valid signature is refused. |
+| `T12PatientsAndBillsTest` | History, reasons and bills; payments never exceed the total; one clinic can never read another's patients, even with an unfiltered query. |
+| `T13SearchTest` | Search by specialty, clinic and doctor, with synonyms and typing errors; suspended clinics are not shown. |
+| `T14PatientAppOffTest` | With the switch off, patients cannot register or sign in; the clinic's work and public search go on. |
+| `PatientAppSwitchTest` | A patient's token from before the switch-off is refused; a staff token is not. |
+| `CloudApiGatewayTest` | The real WhatsApp adapter against a local stand-in server: request format, refusal, retry and circuit breaker. |
 | `RecoveryEngineTest` | Pure unit tests of the deadline rule, all eleven eligibility checks and ranking (spec tables D, F, R). |
 | `PolicySimulatorTest` | Same seed, same result; waiting-list policies recover more than public release only. |
 | `T02ScheduleAndSearchTest` | The spec's 3-hour example gives five slots, and publishing twice still gives five. Changing to 60-minute visits over a booked 09:30 is refused and the booking stays. Stale versions get 412. Search respects IST day boundaries, the 20-minute cutoff, booked times and paging. The free count per day follows clinic-local days. |
@@ -191,8 +232,8 @@ docs/       architecture/ (HLD, LLD, security, patterns, ADRs), decisions.md (A-
 ```
 
 Backend modules follow the spec (one package each): `identity`, `directory`, `availability`, `booking`,
-`demo`, plus `common` (errors, security, audit, clock). Later weeks add `waitlist`, `disruption`, `delivery`
-and `reporting`.
+`waitlist`, `disruption`, `delivery`, `reporting`, `walkin`, `live`, `simulation`, `onboarding`, `discovery`, `patients`,
+`billing`, `whatsapp` and `demo`, plus `common` (errors, security, audit, clock, clinic isolation).
 
 ## Troubleshooting
 

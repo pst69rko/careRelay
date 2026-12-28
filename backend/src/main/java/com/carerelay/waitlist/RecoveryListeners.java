@@ -74,7 +74,7 @@ class RecoveryListeners {
                     .params(e.clinicId(), id.get(), e.patientId(), Timestamp.from(e.start())).update();
             inbox.staffAlert(e.clinicId(), "LATE_CANCEL:" + id.get(), "Late cancellation",
                     "A visit at " + time.label(e.start()) + " was cancelled 20 minutes or less before it starts. "
-                            + "The time cannot be booked online any more.", "/admin/vacancies");
+                            + "Patients cannot book it any more, but you can still give it to a walk-in.", "/admin/vacancies");
         } else {
             outbox.enqueue(OutboxWriter.Job.now(e.clinicId(), "RECOVERY_NEXT", "VACANCY", id.get(),
                     "RECOVERY_NEXT:vacancy:" + id.get() + ":open", Map.of("vacancyId", id.get().toString())));

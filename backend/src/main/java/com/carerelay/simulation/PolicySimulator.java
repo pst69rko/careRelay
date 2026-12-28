@@ -167,6 +167,7 @@ public final class PolicySimulator {
                 case NextStep.ReleaseToPublic r -> {
                     return publicRelease(p, clock, vacancy.start(), behaviour(seed, vacancy.id(), PUBLIC));
                 }
+                case NextStep.WaitUntil w -> throw new IllegalStateException("simulated patients use the inbox");
                 case NextStep.AwaitStartThenUnfilled a -> {
                     return Outcome.EMPTY;
                 }

@@ -76,7 +76,7 @@ public class CaseService implements DisruptionCaseGuard {
 
     private static final String SELECT = """
             SELECT c.id, c.status, c.contact_status, c.next_action, c.owner_id, u.login, c.resolution,
-              c.follow_up_outcome, a.id, a.status, a.patient_id, p.alias, a.start_at, a.end_at, a.reference_code,
+              c.follow_up_outcome, a.id, a.status, a.patient_id, p.display_name, a.start_at, a.end_at, a.reference_code,
               d.id, d.display_name, c.absence_id, ab.reason_code, c.resolved_visit_id, ra.start_at,
               r.id, rs.start_at, r.expires_at, c.created_at, c.version
             FROM disruption_case c JOIN appointment a ON a.id = c.source_visit_id JOIN patient p ON p.id = a.patient_id

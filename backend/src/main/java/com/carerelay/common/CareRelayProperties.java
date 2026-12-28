@@ -51,7 +51,9 @@ public record CareRelayProperties(
             @DefaultValue("true") boolean sse,
             @DefaultValue("true") boolean walkins,
             @DefaultValue("true") boolean proposals,
-            @DefaultValue("false") boolean email) {}
+            @DefaultValue("false") boolean email,
+            /* The patient role as a whole: registration, sign-in and existing tokens. Off = clinic-only product. */
+            @DefaultValue("true") boolean patientApp) {}
 
     public record Outbox(
             @DefaultValue("25") int batch,
@@ -61,7 +63,10 @@ public record CareRelayProperties(
     public record RateLimits(
             @DefaultValue("5") int loginFailures,
             @DefaultValue("5m") Duration loginLock,
-            @DefaultValue("10") int holdsPer10m) {}
+            @DefaultValue("10") int holdsPer10m,
+            /* public endpoints, per client address */
+            @DefaultValue("20") int publicWritesPerHour,
+            @DefaultValue("120") int publicReadsPerMinute) {}
 
     public record Demo(
             @DefaultValue("false") boolean enabled,

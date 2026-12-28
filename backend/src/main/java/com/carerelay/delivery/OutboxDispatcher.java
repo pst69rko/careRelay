@@ -132,7 +132,8 @@ public class OutboxDispatcher {
     }
 
     private void fail(OutboxJob job, JobHandler handler, RuntimeException e) {
-        List<Duration> retries = props.outbox().retries();
+        List<Duration> standard = props.outbox().retries();
+        List<Duration> retries = handler == null ? standard : handler.retries(job, standard);
         String error = e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
         if (error.length() > 500) error = error.substring(0, 500);
         final String err = error;

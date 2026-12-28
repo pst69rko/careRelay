@@ -4,11 +4,14 @@ import com.carerelay.common.CareRelayProperties;
 import com.carerelay.common.audit.DecisionEventWriter;
 import com.carerelay.common.error.ApiException;
 import com.carerelay.common.error.ErrorCode;
+import com.carerelay.common.messaging.PhoneNumber;
 import com.carerelay.common.security.Actor;
 import com.carerelay.common.security.Role;
 import com.carerelay.common.time.ClinicTime;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -41,30 +44,80 @@ public class AccountService {
 
     public record Registered(UUID patientId, UUID userId, String alias) {}
 
+    /** What the person agreed to and how to reach them; all optional for a patient who registers in the app. */
+    public record Contact(String fullName, PhoneNumber whatsapp, boolean consent, UUID recordedBy) {
+        public static final Contact NONE = new Contact(null, null, false, null);
+    }
+
     /** F01: the role is always PATIENT; nothing in the request can change it. */
     @Transactional
-    public Registered registerPatient(UUID clinicId, String alias, String password) {
+    public Registered registerPatient(UUID clinicId, String alias, String password, Contact contact) {
+        return insertPatient(clinicId, alias, encoder.encode(password), true, contact, null);
+    }
+
+    /**
+     * A patient added by the clinic. The account row exists (messages, holds and the audit trail refer to it) but is
+     * disabled and has no usable password, so nobody can sign in as this patient.
+     */
+    @Transactional
+    public Registered addPatient(UUID clinicId, String alias, Contact contact) {
+        String code = alias != null ? alias : "PT-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        return insertPatient(clinicId, code, NO_PASSWORD, false, contact, contact.recordedBy());
+    }
+
+    /** Not a hash of anything: BCrypt refuses it, whatever is typed. The account is disabled as well. */
+    static final String NO_PASSWORD = "{bcrypt}!";
+
+    private Registered insertPatient(UUID clinicId, String alias, String hash, boolean enabled, Contact contact,
+                                     UUID actorId) {
         UUID userId;
+        UUID patientId;
+        Instant consentAt = contact.whatsapp() != null && contact.consent() ? time.now() : null;
         try {
             userId = jdbc.sql("""
-                    INSERT INTO user_account (clinic_id, login, password_hash, role)
-                    VALUES (?, ?, ?, 'PATIENT') RETURNING id""")
-                    .params(clinicId, alias, encoder.encode(password)).query(UUID.class).single();
+                    INSERT INTO user_account (clinic_id, login, password_hash, role, enabled)
+                    VALUES (?, ?, ?, 'PATIENT', ?) RETURNING id""")
+                    .params(clinicId, alias, hash, enabled).query(UUID.class).single();
+            patientId = jdbc.sql("""
+                    INSERT INTO patient (clinic_id, user_id, alias, full_name, whatsapp_number, whatsapp_consent_at,
+                      whatsapp_consent_by, default_channel) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
+                    .params(clinicId, userId, alias, contact.fullName(),
+                            contact.whatsapp() == null ? null : contact.whatsapp().value(),
+                            consentAt == null ? null : Timestamp.from(consentAt),
+                            consentAt == null ? null : contact.recordedBy() == null ? userId : contact.recordedBy(),
+                            consentAt != null ? "WHATSAPP" : enabled ? "INBOX" : "CALL")
+                    .query(UUID.class).single();
         } catch (DuplicateKeyException e) {
             throw new ApiException(HttpStatus.CONFLICT, ErrorCode.ALIAS_TAKEN, "This alias is already taken.",
                     null, null, null);
         }
-        UUID patientId;
-        try {
-            patientId = jdbc.sql("INSERT INTO patient (clinic_id, user_id, alias) VALUES (?, ?, ?) RETURNING id")
-                    .params(clinicId, userId, alias).query(UUID.class).single();
-        } catch (DuplicateKeyException e) {
-            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.ALIAS_TAKEN, "This alias is already taken.",
-                    null, null, null);
-        }
-        audit.write(new DecisionEventWriter.Event(clinicId, userId, patientId, "PATIENT", patientId,
-                "REGISTERED", null, "ACTIVE", null, Map.of()));
+        audit.write(new DecisionEventWriter.Event(clinicId, actorId == null ? userId : actorId, patientId, "PATIENT",
+                patientId, "REGISTERED", null, "ACTIVE", null, Map.of("whatsappConsent", consentAt != null)));
         return new Registered(patientId, userId, alias);
+    }
+
+    /** Creates the first administrator of an approved clinic; the password is set later through the private link. */
+    @Transactional
+    public UUID createStaff(UUID clinicId, String email, Role role) {
+        try {
+            return jdbc.sql("""
+                    INSERT INTO user_account (clinic_id, login, email, password_hash, role, enabled)
+                    VALUES (?, ?, ?, ?, ?, false) RETURNING id""")
+                    .params(clinicId, email, email, NO_PASSWORD, role.name()).query(UUID.class).single();
+        } catch (DuplicateKeyException e) {
+            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.EMAIL_TAKEN, "This email already has an account.");
+        }
+    }
+
+    @Transactional
+    public void setPassword(UUID userId, String password) {
+        jdbc.sql("UPDATE user_account SET password_hash = ?, enabled = true, failed_logins = 0, locked_until = NULL, "
+                + "updated_at = now() WHERE id = ?").params(encoder.encode(password), userId).update();
+    }
+
+    public boolean emailInUse(String email) {
+        return jdbc.sql("SELECT count(*) FROM user_account WHERE lower(email) = lower(?)").param(email)
+                .query(Long.class).single() > 0;
     }
 
     private record Account(UUID id, UUID clinicId, String login, String passwordHash, String role, boolean enabled,
@@ -76,10 +129,13 @@ public class AccountService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = ApiException.class)
     public Actor authenticate(UUID clinicId, String login, String password) {
+        // staff emails are unique on the whole platform, so an email needs no clinic; a patient alias does
+        boolean byEmail = clinicId == null;
         Optional<Account> found = jdbc.sql("""
                 SELECT id, clinic_id, login, password_hash, role, enabled, failed_logins, locked_until
-                FROM user_account WHERE clinic_id = ? AND lower(login) = lower(?) FOR UPDATE""")
-                .params(clinicId, login)
+                FROM user_account WHERE """ + (byEmail ? " lower(email) = lower(?)"
+                        : " clinic_id = ? AND lower(login) = lower(?)") + " FOR UPDATE")
+                .params(byEmail ? List.of(login) : List.of(clinicId, login))
                 .query((rs, n) -> new Account(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getString(3), rs.getString(4), rs.getString(5), rs.getBoolean(6), rs.getInt(7),
                         rs.getTimestamp(8) == null ? null : rs.getTimestamp(8).toInstant()))
@@ -122,6 +178,6 @@ public class AccountService {
     }
 
     private static ApiException loginFailed() {
-        return new ApiException(HttpStatus.UNAUTHORIZED, ErrorCode.LOGIN_FAILED, "Alias or password is not correct.");
+        return new ApiException(HttpStatus.UNAUTHORIZED, ErrorCode.LOGIN_FAILED, "The sign-in name or password is not correct.");
     }
 }

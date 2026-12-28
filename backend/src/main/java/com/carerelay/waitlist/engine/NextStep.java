@@ -11,6 +11,9 @@ public sealed interface NextStep {
 
     record ReleaseToPublic(List<WaitEntry> skipped) implements NextStep {}
 
+    /** Quiet hours: the next candidate would be woken by a WhatsApp message, so decide again at {@code at}. */
+    record WaitUntil(Instant at) implements NextStep {}
+
     /** The booking cutoff passed with no taker: stay hidden, close UNFILLED at start (A-24). */
     record AwaitStartThenUnfilled() implements NextStep {}
 

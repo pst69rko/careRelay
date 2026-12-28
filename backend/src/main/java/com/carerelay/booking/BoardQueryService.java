@@ -34,7 +34,7 @@ public class BoardQueryService {
     }
 
     public record VisitCell(UUID id, String patientAlias, UUID patientId, String status, int version,
-                            String referenceCode, String bookingChannel) {}
+                            String referenceCode, String bookingChannel, String purpose) {}
 
     public record ReservationCell(UUID id, String kind, String patientAlias, OffsetDateTime expiresAt, UUID offerId,
                                   String channel) {}
@@ -50,7 +50,7 @@ public class BoardQueryService {
                         int activeHolds, OffsetDateTime serverNow) {}
 
     public record RosterItem(UUID appointmentId, OffsetDateTime startAt, OffsetDateTime endAt, String patientAlias,
-                             String status, int version, List<String> flags) {}
+                             String status, int version, List<String> flags, UUID patientId, String purpose) {}
 
     public record Roster(UUID doctorId, String doctorName, LocalDate date, List<RosterItem> items,
                          OffsetDateTime serverNow) {}
@@ -97,7 +97,7 @@ public class BoardQueryService {
                 nextMarked = true;
             }
             items.add(new RosterItem(b.visit().id(), b.startAt(), b.endAt(), b.visit().patientAlias(), s,
-                    b.visit().version(), flags));
+                    b.visit().version(), flags, b.visit().patientId(), b.visit().purpose()));
         }
         return new Roster(doctor, name, day, items, time.serverNow());
     }
@@ -107,9 +107,9 @@ public class BoardQueryService {
         Instant overdueBefore = now.minus(props.overdueVisitAfterEnd());
         return jdbc.sql("""
                 SELECT s.id, s.start_at, s.end_at, s.status,
-                  a.id, p.alias, a.patient_id, a.status, a.version, a.reference_code, a.booking_channel,
-                  r.id, r.kind, rp.alias, r.expires_at, o.id, o.channel,
-                  v.id, v.status, v.cause, v.review_due_at
+                  a.id, p.display_name, a.patient_id, a.status, a.version, a.reference_code, a.booking_channel,
+                  r.id, r.kind, rp.display_name, r.expires_at, o.id, o.channel,
+                  v.id, v.status, v.cause, v.review_due_at, a.purpose
                 FROM slot s
                 LEFT JOIN LATERAL (
                   SELECT * FROM appointment x WHERE x.slot_id = s.id AND x.status NOT IN ('CANCELLED_PATIENT','MOVED')
@@ -133,7 +133,7 @@ public class BoardQueryService {
         Instant end = rs.getTimestamp(3).toInstant();
         VisitCell visit = rs.getObject(5) == null ? null : new VisitCell(rs.getObject(5, UUID.class),
                 rs.getString(6), rs.getObject(7, UUID.class), rs.getString(8), rs.getInt(9), rs.getString(10),
-                rs.getString(11));
+                rs.getString(11), rs.getString(22));
         ReservationCell resv = rs.getObject(12) == null ? null : new ReservationCell(rs.getObject(12, UUID.class),
                 rs.getString(13), rs.getString(14), time.local(rs.getTimestamp(15).toInstant()),
                 rs.getObject(16, UUID.class), rs.getString(17));

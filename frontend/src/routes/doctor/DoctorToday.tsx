@@ -10,6 +10,7 @@ import { Empty, ErrorNote, Hero, Loading, PageHeader, Row, Rows, Status, display
 import { dayLabel, timeIst, todayIst } from '../../time/ist';
 import { tokens } from '../../theme';
 import { visitWord } from '../../words';
+import { PatientHistory } from './PatientHistory';
 
 type Item = Roster['items'][number];
 const NEXT_STEP: Record<string, { label: string; to: string; done: string }> = {
@@ -17,9 +18,10 @@ const NEXT_STEP: Record<string, { label: string; to: string; done: string }> = {
   IN_PROGRESS: { label: 'Complete visit', to: 'COMPLETED', done: 'Visit completed.' },
 };
 
-/** /doctor/today (F31-F33): who to see now, then the rest of the day. Reception checks patients in. */
+/** /doctor/today (F31-F33): who to see now, then the rest of the day. The front desk checks patients in. */
 export function DoctorToday() {
   const [date, setDate] = useState(todayIst());
+  const [open, setOpen] = useState<Item | null>(null);
   const roster = useQuery({ queryKey: ['roster', date], queryFn: () => api<Roster>(`/roster?date=${date}`) });
   const move = useAction({ invalidate: [['roster']] });
   const items = roster.data?.items ?? [];
@@ -35,7 +37,7 @@ export function DoctorToday() {
     <>
       <PageHeader title={dayLabel(date)}
         intro={roster.data && [`${items.length} ${items.length === 1 ? 'visit' : 'visits'}${isToday ? ' today' : ''}.`,
-          missing > 0 && `${missing} ${missing === 1 ? 'needs' : 'need'} an outcome from reception.`].filter(Boolean).join(' ')}
+          missing > 0 && `${missing} ${missing === 1 ? 'needs' : 'need'} an outcome from the front desk.`].filter(Boolean).join(' ')}
         actions={<Box sx={{ width: 240 }}><DateField label="Day" value={date} onPick={setDate} /></Box>} />
       {roster.isLoading && <Loading />}
       <ErrorNote error={roster.error ?? move.error} onRetry={() => { move.reset(); roster.refetch(); }} />
@@ -48,7 +50,7 @@ export function DoctorToday() {
                   {now.status === 'IN_PROGRESS' ? 'With you now' : now.status === 'CHECKED_IN' ? 'Checked in, ready for you' : 'Next, not arrived yet'}
                 </Typography>
                 <Typography component="p" sx={{ ...display, fontSize: 'clamp(56px, 8vw, 96px)', mt: 1 }}>{now.patientAlias}</Typography>
-                <Typography sx={{ mt: 1.5, fontSize: 18 }}>{timeIst(now.startAt)} to {timeIst(now.endAt)}</Typography>
+                <Typography sx={{ mt: 1.5, fontSize: 18 }}>{timeIst(now.startAt)} to {timeIst(now.endAt)}{now.purpose && `, ${now.purpose}`}</Typography>
               </Box>
               {NEXT_STEP[now.status] && <Button variant="contained" sx={onPine} disabled={move.isPending} onClick={() => step(now)}>{NEXT_STEP[now.status].label}</Button>}
             </>
@@ -64,7 +66,10 @@ export function DoctorToday() {
               return (
                 <Row key={r.appointmentId} sx={{ opacity: tone === 'quiet' ? 0.7 : 1 }}>
                   <Box component="span" sx={{ ...display, fontSize: 28, width: 92 }}>{timeIst(r.startAt)}</Box>
-                  <Box component="span" sx={{ flex: '1 1 140px', fontSize: 18 }}>{r.patientAlias}</Box>
+                  <Box sx={{ flex: '1 1 200px' }}>
+                    <Button variant="text" sx={{ fontSize: 18, minHeight: 28 }} aria-label={`${r.patientAlias}, earlier visits`} onClick={() => setOpen(r)}>{r.patientAlias}</Button>
+                    {r.purpose && <Typography color="textSecondary">{r.purpose}</Typography>}
+                  </Box>
                   <Status word={r.flags.includes('OUTCOME_UNKNOWN') ? ['Outcome not recorded', 'warn'] : r.flags.includes('OVERDUE') ? [`${label}, running over`, 'warn'] : [label, tone]} />
                   {r !== now && NEXT_STEP[r.status] && <Button variant="outlined" size="small" disabled={move.isPending} onClick={() => step(r)}>{NEXT_STEP[r.status].label}</Button>}
                 </Row>
@@ -73,6 +78,7 @@ export function DoctorToday() {
           </Rows>
         </Box>
       )}
+      {open && <PatientHistory patientId={open.patientId} name={open.patientAlias} onClose={() => setOpen(null)} />}
     </>
   );
 }

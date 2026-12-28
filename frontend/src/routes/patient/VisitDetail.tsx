@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Link, Stack, Typography } from '@mui/material';
 import { api } from '../../api/client';
 import type { VisitDetail as Detail } from '../../api/types';
 import { useAction } from '../../api/useAction';
@@ -9,7 +9,7 @@ import { useMe } from '../../auth/useMe';
 import { say } from '../../components/toast';
 import { Choices, ErrorNote, Facts, Loading, SidePanel, Status, errorText } from '../../components/ui';
 import { serverNow, whenIst } from '../../time/ist';
-import { bookedBy, myVisitWord, reasonWord, visitEvent, visitWord } from '../../words';
+import { bookedBy, messageWord, myVisitWord, reasonWord, visitEvent, visitWord } from '../../words';
 import { Board } from '../admin/Board';
 import { Visits } from './Visits';
 
@@ -49,7 +49,7 @@ function VisitPanel({ id, staff, onClose }: { id: string; staff: boolean; onClos
   const cancel = useAction<{ late: boolean }>({
     invalidate: [['visit', id], ['visits'], ['board'], ['slots']],
     onSuccess: (r) => {
-      say(r.late ? 'Visit cancelled. It was close to the start, so reception has been told.' : 'Visit cancelled. The time goes to the waiting list.');
+      say(r.late ? 'Visit cancelled. It was close to the start, so the front desk has been told.' : 'Visit cancelled. The time goes to the waiting list.');
       onClose();
     },
   });
@@ -69,16 +69,18 @@ function VisitPanel({ id, staff, onClose }: { id: string; staff: boolean; onClos
       {v.openCase && (
         <Alert severity="warning" sx={{ mt: 3 }}>
           {staff ? 'The clinic cannot keep this time. Find the patient a new one under To do.'
-            : 'The clinic can no longer see you at this time. Reception is finding a new one and will write to your inbox.'}
+            : 'The clinic can no longer see you at this time. The front desk is finding a new one and will write to you.'}
         </Alert>
       )}
       <Facts rows={[
-        ...(staff ? [['Patient', v.patientAlias] as [string, string]] : []),
+        ...(staff ? [['Patient', <Link key="p" component={RouterLink} to={`/admin/patients/${v.patientId}`}>{v.patientAlias}</Link>] as [string, ReactNode]] : []),
+        ...(v.purpose ? [['Reason', v.purpose] as [string, string]] : []),
         ['Doctor', `${v.doctorName}, ${v.specialty}`],
         ['Where', v.location],
         ['Length', `${v.durationMinutes} minutes`],
         ['Reference', v.referenceCode + (staff ? `, ${bookedBy(v.bookingChannel)}` : '')],
         ['Status', <Status key="s" word={staff ? visitWord(v.status) : myVisitWord(v.status)} />],
+        ...(staff && v.messageStatus ? [['WhatsApp', <Status key="m" word={messageWord(v.messageStatus)} />] as [string, ReactNode]] : []),
       ]} />
 
       {asking ? (

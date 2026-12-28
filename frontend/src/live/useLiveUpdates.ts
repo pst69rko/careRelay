@@ -4,7 +4,10 @@ import { getAccessToken, refreshAccessToken } from '../api/client';
 
 /** Which cached queries a change hint touches. Hints carry no data: the client always re-reads (spec 16.3). */
 const TOPIC_QUERIES: Record<string, string[]> = {
-  APPOINTMENT: ['visits', 'visit', 'board', 'roster', 'cases'],
+  APPOINTMENT: ['visits', 'visit', 'board', 'roster', 'cases', 'record'],
+  PATIENT: ['patients'],
+  WHATSAPP_MESSAGE: ['chats', 'chat', 'visit'],
+  BILL: ['bills'],
   RESERVATION: ['board', 'slots', 'hold'],
   SLOT: ['board', 'slots', 'daySlots', 'vacancies'],
   VACANCY: ['vacancies', 'board'],

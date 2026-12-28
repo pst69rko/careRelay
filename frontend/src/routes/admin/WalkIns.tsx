@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material';
 import { api } from '../../api/client';
 import type { Doctor, SlotItem, SlotPage, WalkIn } from '../../api/types';
 import { useAction } from '../../api/useAction';
+import { PatientPicker, isComplete, useSavedPatient, type PatientChoice } from '../../components/PatientPicker';
 import { say } from '../../components/toast';
 import { Empty, ErrorNote, Loading, PageHeader, Pick, Popup, Row, Rows, Status, TimePill, display, errorText } from '../../components/ui';
 import { timeIst, todayIst } from '../../time/ist';
@@ -56,20 +57,29 @@ export function WalkIns() {
 
 function AddWalkIn({ onClose }: { onClose: () => void }) {
   const doctors = useQuery({ queryKey: ['doctors', ''], queryFn: () => api<Doctor[]>('/doctors') });
-  const [alias, setAlias] = useState('');
+  const [who, setWho] = useState<PatientChoice | null>(null);
+  const saved = useSavedPatient();
   const [doctorId, setDoctorId] = useState('');
   const [note, setNote] = useState('');
-  const add = useAction({ invalidate: [['walkins']], onSuccess: () => { say(`${alias} is in the queue.`); onClose(); } });
+  const send = useAction({ invalidate: [['walkins']] });
+  const add = useMutation({
+    mutationFn: async () => {
+      const p = await saved(who!);
+      setWho({ kind: 'known', patient: p });
+      await send.mutateAsync({ path: '/admin/walkins', json: { patientId: p.id, doctorId: doctorId || undefined, note: note.trim() || undefined } });
+      return p;
+    },
+    onSuccess: (p) => { say(`${p.alias} is in the queue.`); onClose(); },
+  });
   return (
     <Popup title="Add a walk-in" onClose={onClose} closable={false}>
-      <Stack component="form" sx={{ gap: 3, mt: 3 }} onSubmit={(e) => { e.preventDefault();
-        add.mutate({ path: '/admin/walkins', json: { alias, doctorId: doctorId || undefined, note: note.trim() || undefined } }); }}>
-        <TextField label="Patient alias" required autoFocus value={alias} onChange={(e) => setAlias(e.target.value)} helperText="A new alias creates a patient record." />
+      <Stack component="form" sx={{ gap: 3, mt: 3 }} onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
+        <PatientPicker value={who} onChange={setWho} />
         <Pick label="Preferred doctor" value={doctorId} onChange={setDoctorId} options={[['', 'Any doctor'], ...(doctors.data ?? []).map((d): [string, string] => [d.id, d.displayName])]} />
-        <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} />
+        <TextField label="Reason for the visit" value={note} onChange={(e) => setNote(e.target.value)} />
         {add.isError && <Alert severity="error">{errorText(add.error)}</Alert>}
         <Stack direction="row" sx={{ gap: 1.5, flexWrap: 'wrap' }}>
-          <Button type="submit" variant="contained" disabled={add.isPending}>Add to queue</Button>
+          <Button type="submit" variant="contained" disabled={add.isPending || !isComplete(who)}>Add to queue</Button>
           <Button variant="outlined" onClick={onClose}>Not now</Button>
         </Stack>
       </Stack>

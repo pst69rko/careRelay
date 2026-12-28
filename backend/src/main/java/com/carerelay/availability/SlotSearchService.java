@@ -50,7 +50,7 @@ public class SlotSearchService {
                 """);
         var q = new java.util.LinkedHashMap<String, Object>();
         q.put("clinic", actor.clinicId());
-        q.put("minStart", Timestamp.from(now.plus(props.bookingCutoff())));
+        q.put("minStart", Timestamp.from(now.plus(cutoffFor(actor))));
         if (doctorId != null) {
             sql.append(" AND d.id = :doctor");
             q.put("doctor", doctorId);
@@ -90,6 +90,11 @@ public class SlotSearchService {
         return new SearchResult(rows, next, time.serverNow());
     }
 
+    /** Same rule as BookingService: staff may use a time until it starts, patients only up to the cutoff. */
+    private java.time.Duration cutoffFor(Actor actor) {
+        return actor.isAdmin() ? java.time.Duration.ZERO : props.bookingCutoff();
+    }
+
     public record DayCount(LocalDate date, int free) {}
 
     /**
@@ -105,7 +110,7 @@ public class SlotSearchService {
         var q = new java.util.LinkedHashMap<String, Object>();
         q.put("zone", time.zone().getId());
         q.put("clinic", actor.clinicId());
-        q.put("minStart", Timestamp.from(time.now().plus(props.bookingCutoff())));
+        q.put("minStart", Timestamp.from(time.now().plus(cutoffFor(actor))));
         if (doctorId != null) {
             sql.append(" AND d.id = :doctor");
             q.put("doctor", doctorId);

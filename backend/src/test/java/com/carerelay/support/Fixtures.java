@@ -66,6 +66,14 @@ public class Fixtures {
                 patient.userId(), slotId);
     }
 
+    /** A platform administrator; the login is a fresh email. */
+    public String platformAdmin() {
+        String email = "platform-" + UUID.randomUUID() + "@test.example";
+        id("INSERT INTO user_account (login, email, password_hash, role) VALUES (?, ?, ?, 'PLATFORM_ADMIN') RETURNING id",
+                email, email, hash);
+        return email;
+    }
+
     private UUID user(Clinic c, String login, String role) {
         return id("INSERT INTO user_account (clinic_id, login, password_hash, role) VALUES (?, ?, ?, ?) RETURNING id",
                 c.id(), login, hash, role);

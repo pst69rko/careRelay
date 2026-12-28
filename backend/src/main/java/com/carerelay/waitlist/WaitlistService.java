@@ -5,6 +5,7 @@ import com.carerelay.common.audit.DecisionEventWriter;
 import com.carerelay.common.error.ApiError;
 import com.carerelay.common.error.ApiException;
 import com.carerelay.common.error.ErrorCode;
+import com.carerelay.common.messaging.PatientMessenger;
 import com.carerelay.common.security.Actor;
 import com.carerelay.common.time.ClinicTime;
 import com.carerelay.waitlist.engine.Model.LocalWindow;
@@ -37,9 +38,11 @@ public class WaitlistService {
     private final DecisionEventWriter audit;
     private final BookingService booking;
     private final WaitlistStore store;
+    private final PatientMessenger messenger;
 
     public WaitlistService(JdbcClient jdbc, ClinicTime time, DecisionEventWriter audit, BookingService booking,
-                           WaitlistStore store) {
+                           WaitlistStore store, PatientMessenger messenger) {
+        this.messenger = messenger;
         this.jdbc = jdbc;
         this.time = time;
         this.audit = audit;
@@ -50,7 +53,7 @@ public class WaitlistService {
     public record Window(int weekday, LocalTime from, LocalTime to) {}
 
     public record JoinRequest(UUID doctorId, LocalDate from, LocalDate to, List<Window> localWindows,
-                              Integer noticeMinutes, String channel, UUID originalVisitId, UUID patientId) {}
+                              Integer noticeMinutes, String channel, UUID originalVisitId, UUID patientId, String purpose) {}
 
     public record PatchRequest(LocalDate from, LocalDate to, List<Window> localWindows, Integer noticeMinutes,
                                String channel, Boolean optedIn, Integer version) {}
@@ -98,9 +101,7 @@ public class WaitlistService {
         int notice = req.noticeMinutes() == null ? 0 : req.noticeMinutes();
         if (notice < 0 || notice > 7 * 24 * 60) errors.add(new ApiError.FieldError("noticeMinutes", "0 to 10080"));
         String channel = req.channel() == null ? defaultChannel(patientId) : req.channel();
-        if (!"INBOX".equals(channel) && !"CALL".equals(channel)) {
-            errors.add(new ApiError.FieldError("channel", "INBOX or CALL"));
-        }
+        checkChannel(channel, patientId, errors);
         if (!errors.isEmpty()) throw ApiException.invalid(errors);
         if ("EARLIER".equals(type) && jdbc.sql("SELECT count(*) FROM wait_entry WHERE original_visit_id = ? AND status = 'ACTIVE'")
                 .param(req.originalVisitId()).query(Long.class).single() > 0) {
@@ -110,10 +111,11 @@ public class WaitlistService {
         Instant now = time.now();
         UUID id = jdbc.sql("""
                 INSERT INTO wait_entry (clinic_id, patient_id, doctor_id, type, original_visit_id, duration_minutes,
-                  range_from, range_to, notice_minutes, channel, joined_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
+                  range_from, range_to, notice_minutes, channel, purpose, joined_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
                 .params(actor.clinicId(), patientId, doctorId, type, req.originalVisitId(), duration, req.from(),
-                        req.to(), notice, channel, Timestamp.from(now))
+                        req.to(), notice, channel,
+                        req.purpose() == null || req.purpose().isBlank() ? null : req.purpose().trim(), Timestamp.from(now))
                 .query(UUID.class).single();
         writeWindows(id, req.localWindows());
         audit.write(new DecisionEventWriter.Event(actor.clinicId(), actor.userId(), patientId, "WAIT_ENTRY", id,
@@ -163,7 +165,7 @@ public class WaitlistService {
         int notice = p.noticeMinutes() != null ? p.noticeMinutes() : e.noticeMinutes();
         if (notice < 0 || notice > 7 * 24 * 60) errors.add(new ApiError.FieldError("noticeMinutes", "0 to 10080"));
         String channel = p.channel() != null ? p.channel() : e.channel();
-        if (!"INBOX".equals(channel) && !"CALL".equals(channel)) errors.add(new ApiError.FieldError("channel", "INBOX or CALL"));
+        checkChannel(channel, e.patientId(), errors);
         if (!errors.isEmpty()) throw ApiException.invalid(errors);
         boolean optedIn = p.optedIn() != null ? p.optedIn() : e.optedIn();
         jdbc.sql("""
@@ -198,6 +200,21 @@ public class WaitlistService {
         reservation.ifPresent(r -> booking.close(r, "REVOKED", actor.userId(), "ENTRY_WITHDRAWN"));
     }
 
+    /** The patient sent STOP on WhatsApp: their place in the queue stays, staff ring them instead. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void switchToCalls(UUID patientId) {
+        jdbc.sql("UPDATE wait_entry SET channel = 'CALL', version = version + 1, updated_at = now() "
+                + "WHERE patient_id = ? AND channel = 'WHATSAPP' AND status = 'ACTIVE'").param(patientId).update();
+    }
+
+    private void checkChannel(String channel, UUID patientId, List<ApiError.FieldError> errors) {
+        if (!List.of("INBOX", "CALL", "WHATSAPP").contains(channel)) {
+            errors.add(new ApiError.FieldError("channel", "INBOX, CALL or WHATSAPP"));
+        } else if ("WHATSAPP".equals(channel) && !messenger.canReach(patientId)) {
+            errors.add(new ApiError.FieldError("channel", "this patient has no WhatsApp number or has not agreed to messages"));
+        }
+    }
+
     // ---- helpers ------------------------------------------------------------------------------------------
 
     private UUID resolvePatient(Actor actor, UUID requested) {
@@ -213,7 +230,9 @@ public class WaitlistService {
     }
 
     private String defaultChannel(UUID patientId) {
-        return jdbc.sql("SELECT default_channel FROM patient WHERE id = ?").param(patientId).query(String.class).single();
+        String channel = jdbc.sql("SELECT default_channel FROM patient WHERE id = ?").param(patientId)
+                .query(String.class).single();
+        return "WHATSAPP".equals(channel) && !messenger.canReach(patientId) ? "CALL" : channel;
     }
 
     private static void validateRange(LocalDate from, LocalDate to, LocalDate today, List<ApiError.FieldError> errors) {
@@ -245,7 +264,7 @@ public class WaitlistService {
     }
 
     private static final String SELECT = """
-            SELECT w.id, w.type, w.status, w.doctor_id, d.display_name, w.patient_id, p.alias, w.range_from,
+            SELECT w.id, w.type, w.status, w.doctor_id, d.display_name, w.patient_id, p.display_name, w.range_from,
               w.range_to, w.notice_minutes, w.channel, w.opted_in, w.joined_at, w.duration_minutes,
               a.id, a.start_at, a.reference_code,
               (SELECT o.id FROM offer o WHERE o.wait_entry_id = w.id AND o.status = 'PENDING'), w.version

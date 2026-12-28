@@ -67,7 +67,7 @@ export const ABSENCE_REASONS = ['DOCTOR_LEAVE', 'DOCTOR_SICK', 'PROVIDER_CANCEL'
 
 const CHANNEL: Record<string, string> = {
   SELF: 'booked online',
-  STAFF: 'booked by reception',
+  STAFF: 'booked by the clinic',
   WAITLIST: 'booked from the waiting list',
   PROPOSAL: 'booked from a suggested time',
   WALK_IN: 'walk-in',
@@ -96,6 +96,38 @@ const JOB: Record<string, Word> = {
   SKIPPED: ['Skipped', 'quiet'],
 };
 export const jobWord = (status: string) => word(JOB, status);
+
+const MESSAGE: Record<string, Word> = {
+  QUEUED: ['Sending', 'quiet'],
+  SENT: ['Sent', 'on'],
+  DELIVERED: ['Delivered', 'on'],
+  READ: ['Read', 'on'],
+  FAILED: ['Not delivered', 'warn'],
+  SKIPPED: ['Not sent, no longer needed', 'quiet'],
+};
+export const messageWord = (status: string) => word(MESSAGE, status);
+
+const BILL: Record<string, Word> = {
+  UNPAID: ['Not paid', 'warn'],
+  PART_PAID: ['Partly paid', 'warn'],
+  PAID: ['Paid', 'on'],
+  CANCELLED: ['Cancelled', 'quiet'],
+};
+export const billWord = (status: string) => word(BILL, status);
+export const PAY_METHODS: [string, string][] = [['UPI', 'UPI'], ['CASH', 'Cash'], ['CARD', 'Card'], ['OTHER', 'Other']];
+export const rupees = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n);
+
+const REQUEST: Record<string, Word> = {
+  PENDING: ['Waiting for a decision', 'warn'],
+  NEEDS_INFO: ['Waiting for the clinic', 'quiet'],
+  APPROVED: ['Approved', 'on'],
+  REJECTED: ['Not approved', 'quiet'],
+};
+export const requestWord = (status: string) => word(REQUEST, status);
+export const KIND: Record<string, string> = { CLINIC: 'Clinic', HOSPITAL: 'Hospital' };
+
+const CONTACT_BY: Record<string, string> = { INBOX: 'inbox', CALL: 'phone', WHATSAPP: 'WhatsApp' };
+export const contactBy = (channel: string | null) => CONTACT_BY[channel ?? 'INBOX'] ?? humanize(channel);
 
 /** How one time on the clinic's day looks and reads, for the front desk grid and the one-day schedule. */
 export type SlotLook = 'free' | 'booked' | 'in' | 'done' | 'hold' | 'review' | 'off';
@@ -126,7 +158,7 @@ export function describeSlot(it: BoardItem, clock: (iso: string) => string): Slo
   }
   switch (it.slotStatus) {
     case 'AVAILABLE': return { look: 'free', who: '', state: 'Free', tone: 'quiet', short: '' };
-    case 'REVIEW': return { look: 'review', who: 'Freed time', state: 'Reception is deciding', tone: 'warn', short: 'Review' };
+    case 'REVIEW': return { look: 'review', who: 'Freed time', state: 'Waiting for a decision', tone: 'warn', short: 'Review' };
     case 'RECOVERY': return { look: 'hold', who: 'Freed time', state: 'Finding the next person', tone: 'warn', short: 'Refilling' };
     case 'OFFERED': return { look: 'hold', who: 'Held for the waiting list', state: 'Offer open', tone: 'warn', short: 'Offered' };
     case 'HELD': return { look: 'hold', who: 'Held for a patient', state: 'Booking now', tone: 'warn', short: 'Held' };

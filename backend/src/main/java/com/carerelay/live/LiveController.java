@@ -22,6 +22,7 @@ public class LiveController {
     @GetMapping(path = "/api/v1/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events() {
         if (!props.features().sse()) throw ApiException.notFound();
+        if (CurrentActor.require().isPlatformAdmin()) throw ApiException.forbidden();
         return hub.subscribe(CurrentActor.require().clinicId());
     }
 }

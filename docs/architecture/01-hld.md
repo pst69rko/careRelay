@@ -21,16 +21,24 @@ CareRelay is a **modular monolith**: one Spring Boot 4.1 service (Java 21), one 
 flowchart LR
     patient(["Patient<br/>books, moves, cancels,<br/>joins the waiting list"])
     doctor(["Doctor<br/>publishes hours,<br/>runs the day's visits"])
-    admin(["Reception (admin)<br/>assisted booking, absences,<br/>call tasks, reports"])
+    admin(["Hospital administrator<br/>books for patients, bills,<br/>absences, calls, reports"])
+    platform(["Platform administrator<br/>approves clinics"])
+    visitor(["Anyone<br/>searches, asks to join"])
+    wa["WhatsApp Cloud API<br/>(simulated by default)"]
     cr["CareRelay<br/>clinic booking with<br/>cancellation recovery"]
     mail["Email sandbox (P1)<br/>Mailpit locally"]
     patient -- HTTPS --> cr
     doctor -- HTTPS --> cr
     admin -- HTTPS --> cr
+    platform -- HTTPS --> cr
+    visitor -- HTTPS --> cr
+    cr -- "messages, retried from the outbox" --> wa
+    wa -- "signed webhook: replies, receipts" --> cr
+    wa <--> patient
     cr -. "P1: offer and reminder emails" .-> mail
 ```
 
-There is no external EHR, payment provider or SMS gateway in P0. Patients are reached through a private in-app inbox and staff phone calls (call tasks). Each external channel later plugs in as an adapter behind the delivery port.
+There is no external EHR or payment provider; bills are records only. Patients who only use WhatsApp are reached there ([ADR 0011](adr/0011-whatsapp-port-and-webhook.md)), app patients through a private inbox, and everyone else by a staff phone call (call task). Each channel is an adapter behind the delivery port. The patient app can be switched off as a whole ([ADR 0013](adr/0013-patient-app-switch.md)).
 
 ## 3. Containers (C4 level 2)
 
@@ -83,6 +91,11 @@ flowchart TB
     simulation["simulation (P1)<br/>policy simulator"]
     common["common (open shared kernel)<br/>security, errors, audit, time,<br/>outbox writer, idempotency, inbox writer"]
     demo["demo<br/>seed data, demo clock, reset"]
+    onboarding["onboarding<br/>clinic requests, approval,<br/>suspend and resume"]
+    discovery["discovery<br/>public search (read only)"]
+    patients["patients<br/>patient list, visit history,<br/>booking for a patient"]
+    billing["billing<br/>bills and payments"]
+    whatsapp["whatsapp<br/>gateway, templates, webhook"]
 
     web --> identity & directory & availability & booking & waitlist & disruption & reporting
     availability --> directory
@@ -97,6 +110,9 @@ flowchart TB
     waitlist & disruption & booking -. "outbox jobs" .-> delivery
     common -. "LiveHint after commit" .-> live
     demo --> availability
+    patients -- "hold + confirm" --> booking
+    whatsapp -- "accept or decline an offer" --> waitlist
+    whatsapp -. "DeliveryChannel, PatientMessenger ports" .-> common
     identity & directory & availability & booking & waitlist & disruption & delivery & reporting --> common
 ```
 
@@ -115,6 +131,11 @@ Solid arrows are direct calls to another module's public service. Dotted arrows 
 | `walkin` | Built (P1) | `walk_in` | `WalkInService` |
 | `live` | Built (P1) | none | `LiveHub` |
 | `simulation` | Built (P1) | `experiment` | `ExperimentService`, `PolicySimulator` |
+| `onboarding` | Built | `clinic_request` | None: used through its endpoints |
+| `discovery` | Built | none (reads) | None: public search endpoints |
+| `patients` | Built | none (rows of `patient` are shared with `directory`) | None: used through its endpoints |
+| `billing` | Built | `bill`, `bill_item`, `bill_payment` | None: used through its endpoints |
+| `whatsapp` | Built | `whatsapp_message`, `whatsapp_inbound` | Nothing may depend on it (`ArchitectureTest`) |
 | `common` | Built | `decision_event` | Everything (open module) |
 
 **Rules enforced by tests**
@@ -134,7 +155,7 @@ flowchart LR
     edge --> app["carerelay web service<br/>Docker: eclipse-temurin 21 JRE<br/>Spring Boot fat jar + SPA build<br/>profile: demo"]
     app -- "JDBC over TLS<br/>HikariCP pool" --> pg[("Render PostgreSQL 17<br/>daily backups")]
     gh["GitHub Actions<br/>test, build image"] -. "deploy on merge to main" .-> app
-    secrets["Render env vars<br/>DATABASE_*, JWT_PRIVATE_KEY,<br/>CARERELAY_DEMO_PASSWORD"] -.-> app
+    secrets["Render env vars<br/>DATABASE_*, JWT_PRIVATE_KEY,<br/>PLATFORM_ADMIN_*, WHATSAPP_*"] -.-> app
 ```
 
 - **One instance.** Workers run in the web process. Before a second instance: job claims already use `SKIP LOCKED`; set `JWT_PRIVATE_KEY` so every instance signs with the same key; replace the Caffeine session cache with Redis or accept up to 30 seconds of revocation lag.
@@ -148,7 +169,7 @@ flowchart LR
 |---|---|---|
 | Authentication | OAuth2 resource server, RS256 JWT access tokens (15 min), rotating opaque refresh tokens (7 days) | `common.security`, `identity` ([03-security.md](03-security.md)) |
 | Authorization | URL rules in the filter chain, role rules with `@PreAuthorize`, ownership in services (404, never 403, for someone else's record) | Controllers, services |
-| Multi-tenancy | Every row carries `clinic_id`; it comes from the token, never from the request | All queries |
+| Multi-tenancy | Every row carries `clinic_id`; it comes from the token, never from the request. PostgreSQL row-level security enforces the same rule a second time ([ADR 0010](adr/0010-tenant-row-security.md)) | All queries, `TenantDataSource` |
 | Transactions | One `@Transactional` command service per use case; lock order doctor, patient, slot, reservation, visit, offer | Services |
 | Idempotency | `Idempotency-Key` header stored in `request_result` with a request hash | Built ([ADR 0007](adr/0007-idempotency-keys.md)) |
 | Errors | One `ApiError` JSON shape, stable `ErrorCode` values, field errors for validation | `GlobalExceptionHandler` |

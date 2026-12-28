@@ -19,5 +19,8 @@ export const server = setupServer(
   http.get('/api/v1/slots/days', () => HttpResponse.json([{ date: '2027-06-14', free: 1 }, { date: '2027-06-15', free: 1 }])),
   http.get('/api/v1/doctors', () => HttpResponse.json(DOCTORS)),
   http.get('/api/v1/inbox', () => HttpResponse.json({ items: [], unreadCount: 0, serverNow: ME.serverNow })),
+  http.get('/api/v1/public/config', () => HttpResponse.json({ patientApp: true })),
+  http.get('/api/v1/public/cities', () => HttpResponse.json([])),
+  http.get('/api/v1/public/search', () => HttpResponse.json({ clinics: [], doctors: [] })),
   http.get('/api/v1/events', () => new HttpResponse(null, { status: 204 })),
 );

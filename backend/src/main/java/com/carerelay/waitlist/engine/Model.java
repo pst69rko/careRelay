@@ -14,7 +14,7 @@ public final class Model {
 
     public enum EntryType { NEW, EARLIER }
 
-    public enum Channel { INBOX, CALL }
+    public enum Channel { INBOX, CALL, WHATSAPP }
 
     public enum EntryStatus { ACTIVE, FULFILLED, WITHDRAWN, EXPIRED }
 
