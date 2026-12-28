@@ -1,54 +1,78 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Box, Button, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Typography } from '@mui/material';
 import { api } from '../../api/client';
 import type { Roster } from '../../api/types';
 import { useAction } from '../../api/useAction';
-import { Empty, ErrorNote, Loading, PageHeader, StatusChip, errorText } from '../../components/ui';
-import { dayLabel, rangeIst, todayIst } from '../../time/ist';
+import { DateField } from '../../components/Calendar';
+import { say } from '../../components/toast';
+import { Empty, ErrorNote, Hero, Loading, PageHeader, Row, Rows, Status, display, onPine } from '../../components/ui';
+import { dayLabel, timeIst, todayIst } from '../../time/ist';
 import { tokens } from '../../theme';
+import { visitWord } from '../../words';
 
-/** /doctor/today (F31-F33): the doctor's day. Reception checks patients in; the doctor starts and completes. */
+type Item = Roster['items'][number];
+const NEXT_STEP: Record<string, { label: string; to: string; done: string }> = {
+  CHECKED_IN: { label: 'Start visit', to: 'IN_PROGRESS', done: 'Visit started.' },
+  IN_PROGRESS: { label: 'Complete visit', to: 'COMPLETED', done: 'Visit completed.' },
+};
+
+/** /doctor/today (F31-F33): who to see now, then the rest of the day. Reception checks patients in. */
 export function DoctorToday() {
   const [date, setDate] = useState(todayIst());
   const roster = useQuery({ queryKey: ['roster', date], queryFn: () => api<Roster>(`/roster?date=${date}`) });
   const move = useAction({ invalidate: [['roster']] });
+  const items = roster.data?.items ?? [];
+  const isToday = date === todayIst();
+  const now = isToday ? items.find((r) => r.status === 'IN_PROGRESS') ?? items.find((r) => r.status === 'CHECKED_IN') ?? items.find((r) => r.flags.includes('NEXT')) : undefined;
+  const missing = items.filter((r) => r.flags.includes('OUTCOME_UNKNOWN')).length;
+  const step = (r: Item) => {
+    const s = NEXT_STEP[r.status];
+    move.mutate({ path: `/appointments/${r.appointmentId}/transition`, json: { targetState: s.to, version: r.version } }, { onSuccess: () => say(s.done) });
+  };
+
   return (
     <>
-      <PageHeader title="Today" intro="Patients appear as checked in when reception marks their arrival."
-        actions={<TextField type="date" size="small" label="Day" value={date} onChange={(e) => setDate(e.target.value)}
-          slotProps={{ inputLabel: { shrink: true } }} />} />
+      <PageHeader title={dayLabel(date)}
+        intro={roster.data && [`${items.length} ${items.length === 1 ? 'visit' : 'visits'}${isToday ? ' today' : ''}.`,
+          missing > 0 && `${missing} ${missing === 1 ? 'needs' : 'need'} an outcome from reception.`].filter(Boolean).join(' ')}
+        actions={<Box sx={{ width: 240 }}><DateField label="Day" value={date} onPick={setDate} /></Box>} />
       {roster.isLoading && <Loading />}
-      <ErrorNote error={roster.error} onRetry={() => roster.refetch()} />
-      {move.isError && <ErrorNote error={move.error} />}
-      {roster.data && (
-        <Typography variant="h2" sx={{ mb: 1.5 }}>{roster.data.doctorName} · {dayLabel(date)}</Typography>
+      <ErrorNote error={roster.error ?? move.error} onRetry={() => { move.reset(); roster.refetch(); }} />
+      {isToday && items.length > 0 && (
+        <Hero sx={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'flex-end' }}>
+          {now ? (
+            <>
+              <Box sx={{ flex: '1 1 360px' }}>
+                <Typography sx={{ color: tokens.onPine, fontSize: 18 }}>
+                  {now.status === 'IN_PROGRESS' ? 'With you now' : now.status === 'CHECKED_IN' ? 'Checked in, ready for you' : 'Next, not arrived yet'}
+                </Typography>
+                <Typography component="p" sx={{ ...display, fontSize: 'clamp(56px, 8vw, 96px)', mt: 1 }}>{now.patientAlias}</Typography>
+                <Typography sx={{ mt: 1.5, fontSize: 18 }}>{timeIst(now.startAt)} to {timeIst(now.endAt)}</Typography>
+              </Box>
+              {NEXT_STEP[now.status] && <Button variant="contained" sx={onPine} disabled={move.isPending} onClick={() => step(now)}>{NEXT_STEP[now.status].label}</Button>}
+            </>
+          ) : <Typography variant="h2" sx={{ fontSize: { xs: 34, sm: 44 } }}>No more visits today</Typography>}
+        </Hero>
       )}
-      {roster.data?.items.length === 0 && <Empty title="No visits booked for this day" />}
-      <Stack sx={{ gap: 1 }}>
-        {roster.data?.items.map((r) => (
-          <Paper key={r.appointmentId} sx={{ p: 2, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap',
-            borderLeft: `4px solid ${r.flags.includes('NEXT') ? tokens.hot : tokens.line}` }}>
-            <Typography sx={{ fontWeight: 800, fontSize: 20, color: tokens.brand, minWidth: 170 }}>
-              {rangeIst(r.startAt, r.endAt)}
-            </Typography>
-            <Box sx={{ flex: 1 }}>
-              <Typography sx={{ fontWeight: 700 }}>{r.patientAlias}</Typography>
-              {r.flags.includes('NEXT') && <Typography variant="body2" color="secondary">Next</Typography>}
-            </Box>
-            <StatusChip status={r.status} />
-            {r.status === 'CHECKED_IN' && (
-              <Button variant="contained" onClick={() => move.mutate({ path: `/appointments/${r.appointmentId}/transition`,
-                json: { targetState: 'IN_PROGRESS', version: r.version } })}>Start visit</Button>
-            )}
-            {r.status === 'IN_PROGRESS' && (
-              <Button variant="contained" onClick={() => move.mutate({ path: `/appointments/${r.appointmentId}/transition`,
-                json: { targetState: 'COMPLETED', version: r.version } })}>Complete</Button>
-            )}
-          </Paper>
-        ))}
-      </Stack>
-      {move.isError && <Typography color="error">{errorText(move.error)}</Typography>}
+      {roster.data && items.length === 0 && <Empty title="No visits booked for this day" />}
+      {items.length > 0 && (
+        <Box sx={{ mt: isToday ? 5 : 0 }}>
+          <Rows open label="Visits">
+            {items.map((r) => {
+              const [label, tone] = visitWord(r.status);
+              return (
+                <Row key={r.appointmentId} sx={{ opacity: tone === 'quiet' ? 0.7 : 1 }}>
+                  <Box component="span" sx={{ ...display, fontSize: 28, width: 92 }}>{timeIst(r.startAt)}</Box>
+                  <Box component="span" sx={{ flex: '1 1 140px', fontSize: 18 }}>{r.patientAlias}</Box>
+                  <Status word={r.flags.includes('OUTCOME_UNKNOWN') ? ['Outcome not recorded', 'warn'] : r.flags.includes('OVERDUE') ? [`${label}, running over`, 'warn'] : [label, tone]} />
+                  {r !== now && NEXT_STEP[r.status] && <Button variant="outlined" size="small" disabled={move.isPending} onClick={() => step(r)}>{NEXT_STEP[r.status].label}</Button>}
+                </Row>
+              );
+            })}
+          </Rows>
+        </Box>
+      )}
     </>
   );
 }

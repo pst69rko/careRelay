@@ -1,3 +1,6 @@
-body { margin: 0; }
-.skip-link { position: absolute; left: -9999px; top: 8px; z-index: 10; background: #fff; padding: 8px 12px; }
-.skip-link:focus { left: 8px; outline: 3px solid #C8245F; }
+body { margin: 0; -webkit-font-smoothing: antialiased; }
+.skip-link { position: absolute; left: -9999px; top: 8px; z-index: 10; background: #FCFDFC; color: #12241E; padding: 12px 20px; border-radius: 999px; }
+.skip-link:focus { left: 8px; outline: 2px solid #8A2C48; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

@@ -1,65 +1,79 @@
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Box, Button, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { Alert, Box, Button, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import { api } from '../../api/client';
 import type { Experiment } from '../../api/types';
 import { useAction } from '../../api/useAction';
-import { ErrorNote, Loading, PageHeader, errorText } from '../../components/ui';
+import { say } from '../../components/toast';
+import { Empty, ErrorNote, Loading, PageHeader, SectionTabs, TableBox, display, errorText } from '../../components/ui';
 import { whenIst } from '../../time/ist';
 import { tokens } from '../../theme';
+import { REPORT_TABS } from './Reports';
 
 const LABEL: Record<string, string> = {
-  PUBLIC_ONLY: 'Public release only',
-  OFFER_5M: 'Waiting list, 5-minute offers',
-  OFFER_15M: 'Waiting list, 15-minute offers',
+  PUBLIC_ONLY: 'Open to everyone at once',
+  OFFER_5M: 'Waiting list, 5 minutes to reply',
+  OFFER_15M: 'Waiting list, 15 minutes to reply',
 };
 
-/** /admin/experiments (F46, P1): replay 30 synthetic days under three policies and ten seeds. */
+/** /admin/experiments (F46, P1): the same made-up cancellations replayed under three policies and several seeds. */
 export function Experiments() {
   const list = useQuery({ queryKey: ['experiments'], queryFn: () => api<Experiment[]>('/admin/experiments') });
-  const run = useAction<Experiment>({ invalidate: [['experiments']] });
+  const run = useAction<Experiment>({ invalidate: [['experiments']], onSuccess: () => say('New run finished.') });
   const latest = run.data ?? list.data?.[0];
   return (
     <>
-      <PageHeader title="Policy simulation"
-        intro="Synthetic data only. The same cancellations are replayed under each policy with the real recovery engine, for ten random seeds."
-        actions={<Button variant="contained" disabled={run.isPending} onClick={() => run.mutate({ path: '/admin/experiments' })}>
-          {run.isPending ? 'Running...' : 'Run 30 days × 10 seeds'}</Button>} />
-      {run.isError && <Alert severity="error">{errorText(run.error)}</Alert>}
+      <PageHeader tight title="Reports" actions={<Button variant="contained" disabled={run.isPending} onClick={() => run.mutate({ path: '/admin/experiments' })}>
+        {run.isPending ? 'Running' : latest ? 'Run again' : 'Run the simulation'}</Button>} />
+      <SectionTabs items={REPORT_TABS} />
+      <Typography variant="h2" sx={{ fontSize: 32, maxWidth: '24ch' }}>Which way of refilling cancelled times works best?</Typography>
+      <Typography color="textSecondary" sx={{ mt: 1.5, maxWidth: '62ch', fontSize: 17 }}>
+        Made-up data only. The same cancellations are replayed three ways{latest && `, over ${latest.params.days} days and ${latest.params.seeds} runs`}. Bars show the lowest and highest run.
+      </Typography>
+      {run.isError && <Alert severity="error" sx={{ mt: 3 }}>{errorText(run.error)}</Alert>}
       {list.isLoading && <Loading />}
       <ErrorNote error={list.error} />
+      {list.data && !latest && <Empty title="No runs yet">Run the simulation to compare the three.</Empty>}
       {latest && (
-        <Paper sx={{ p: 3, mb: 3 }}>
-          <Typography variant="body2" color="text.secondary">Run {whenIst(latest.createdAt)} · seeds {latest.params.firstSeed}-{latest.params.firstSeed + latest.params.seeds - 1} · {latest.params.days} days</Typography>
-          <Box sx={{ mt: 2 }}>
-            {latest.result.policies.map((p) => (
-              <Box key={p.policy} sx={{ mb: 2 }}>
-                <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
-                  <Typography sx={{ fontWeight: 700 }}>{LABEL[p.policy]}</Typography>
-                  <Typography sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                    attended {Math.round(p.attendanceRate * 1000) / 10}% · {p.attended} / {p.cancellations}
-                    {' '}(seed range {Math.round(p.minAttendanceRate * 100)}-{Math.round(p.maxAttendanceRate * 100)}%)
-                  </Typography>
-                </Stack>
-                <Box role="img" aria-label={`${LABEL[p.policy]} attended ${Math.round(p.attendanceRate * 100)} percent`}
-                  sx={{ height: 14, bgcolor: tokens.wash, borderRadius: 7, overflow: 'hidden', mt: 0.5 }}>
-                  <Box sx={{ width: `${p.attendanceRate * 100}%`, height: '100%', bgcolor: p.policy === 'PUBLIC_ONLY' ? tokens.done : tokens.brand }} />
+        <>
+          <Box sx={{ mt: 4 }}>
+            {latest.result.policies.map((p) => {
+              const [low, mid, high] = [p.minAttendanceRate, p.attendanceRate, p.maxAttendanceRate].map((x) => Math.round(x * 100));
+              const colour = p.policy === 'PUBLIC_ONLY' ? '#6B8176' : tokens.pine;
+              return (
+                <Box key={p.policy} sx={{ py: 4, borderBottom: `1px solid ${tokens.line}`, display: 'flex', flexWrap: 'wrap', gap: '16px 40px', alignItems: 'center' }}>
+                  <Box sx={{ flex: '1 1 260px' }}>
+                    <Typography variant="h3" sx={{ fontSize: 24 }}>{LABEL[p.policy]}</Typography>
+                    <Typography color="textSecondary" sx={{ mt: 0.5 }}>{p.attended} of {p.cancellations} cancelled times attended</Typography>
+                  </Box>
+                  <Box role="img" aria-label={`${mid} percent attended, from ${low} to ${high} across runs`}
+                    sx={{ flex: '2 1 240px', height: 20, position: 'relative', background: `linear-gradient(${tokens.celadon}, ${tokens.celadon}) center / 100% 2px no-repeat` }}>
+                    <Box component="span" sx={{ position: 'absolute', left: `${low}%`, width: `${high - low}%`, top: 7, height: 6, borderRadius: 3, bgcolor: colour, opacity: 0.4 }} />
+                    <Box component="span" sx={{ position: 'absolute', left: `calc(${mid}% - 9px)`, top: 1, width: 18, height: 18, borderRadius: '50%', bgcolor: colour }} />
+                  </Box>
+                  <Box component="span" sx={{ ...display, fontSize: 48, width: 120, textAlign: { sm: 'right' } }}>{mid}%</Box>
                 </Box>
-              </Box>
-            ))}
+              );
+            })}
           </Box>
-          <Table size="small">
-            <TableHead><TableRow><TableCell>Policy</TableCell><TableCell>Cancelled</TableCell><TableCell>Recovered</TableCell>
-              <TableCell>Attended</TableCell><TableCell>Offers</TableCell><TableCell>Expired</TableCell><TableCell>Declined</TableCell></TableRow></TableHead>
-            <TableBody>
-              {latest.result.policies.map((p) => (
-                <TableRow key={p.policy}><TableCell>{LABEL[p.policy]}</TableCell><TableCell>{p.cancellations}</TableCell>
-                  <TableCell>{p.recovered}</TableCell><TableCell>{p.attended}</TableCell><TableCell>{p.offers}</TableCell>
-                  <TableCell>{p.offersExpired}</TableCell><TableCell>{p.offersDeclined}</TableCell></TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{latest.result.note}</Typography>
-        </Paper>
+          <Box sx={{ mt: 7 }}>
+            <TableBox minWidth={760}>
+              <Table>
+                <TableHead><TableRow>{['Way of refilling', 'Cancelled', 'Refilled', 'Attended', 'Offers', 'Ended', 'Declined'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+                <TableBody>
+                  {latest.result.policies.map((p) => (
+                    <TableRow key={p.policy}>
+                      <TableCell component="th" scope="row" sx={{ fontWeight: 500 }}>{LABEL[p.policy]}</TableCell>
+                      {[p.cancellations, p.recovered, p.attended, p.offers, p.offersExpired, p.offersDeclined].map((n, i) => <TableCell key={i}>{n.toLocaleString('en-IN')}</TableCell>)}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableBox>
+          </Box>
+          <Typography variant="body2" color="textSecondary" sx={{ mt: 3, maxWidth: '80ch' }}>
+            Run on {whenIst(latest.createdAt)}, seeds {latest.params.firstSeed} to {latest.params.firstSeed + latest.params.seeds - 1}. {latest.result.note}
+          </Typography>
+        </>
       )}
     </>
   );

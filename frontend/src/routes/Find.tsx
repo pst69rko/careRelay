@@ -1,205 +1,159 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useNavigate, useSearchParams } from 'react-router';
 import { useState } from 'react';
+import { Link as RouterLink, Outlet, useNavigate, useSearchParams } from 'react-router';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+import { api, ApiError } from '../api/client';
+import type { DayCount, Doctor, Hold, PatientSummary, SlotItem, SlotPage, Specialty, VisitDetail } from '../api/types';
 import { useAction } from '../api/useAction';
 import { useMe } from '../auth/useMe';
+import { DateField } from '../components/Calendar';
 import { PatientPicker } from '../components/PatientPicker';
-import {
-  Alert, Box, Button, ButtonBase, CircularProgress, MenuItem, Paper, Stack, TextField, Typography,
-} from '@mui/material';
-import { api, ApiError } from '../api/client';
-import type { Doctor, Hold, PatientSummary, SlotPage, Specialty } from '../api/types';
-import { dayLabel, groupByIstDate, nextIstDates, shortDay, timeIst } from '../time/ist';
+import { ErrorNote, Loading, PageHeader, Pick, TimePill, errorText } from '../components/ui';
+import { dayLabel, timeIst, dayAt } from '../time/ist';
 import { tokens } from '../theme';
 
 /**
- * /find (F12, F13): filter by specialty, doctor and clinic-local day. Only free times that start at least
- * 20 minutes from now are listed. An empty result is normal and offers the waiting list.
+ * /find (F12, F13): one day of free times, grouped by doctor. The page opens on the first day that has a free time;
+ * the pop-up calendar shows how many each day has. Choosing a time holds it and opens the confirmation on top.
  */
 export function Find() {
   const [params, setParams] = useSearchParams();
   const specialtyId = params.get('specialtyId') ?? '';
   const doctorId = params.get('doctorId') ?? '';
-  const date = params.get('date') ?? '';
   const moveFrom = params.get('moveFrom') ?? '';
   const caseId = params.get('caseId') ?? '';
+  const givenPatient = params.get('patientId') ?? '';
   const { data: me } = useMe();
   const isAdmin = me?.role === 'ADMIN';
   const navigate = useNavigate();
   const [patient, setPatient] = useState<PatientSummary | null>(null);
-  const forPatientId = params.get('patientId') ?? patient?.id ?? '';
-  const hold = useAction<Hold>({ onSuccess: (h) => navigate(`/find/hold/${h.holdId}`) });
-  const pick = (slotId: string) => {
-    if (isAdmin && !forPatientId) return;
-    hold.mutate({
-      path: '/holds',
-      json: { slotId, priorVisitId: moveFrom || undefined, caseId: caseId || undefined,
-        patientId: isAdmin ? forPatientId : undefined },
-    });
-  };
+  const forPatientId = givenPatient || patient?.id || '';
+
+  const filter = new URLSearchParams();
+  if (specialtyId) filter.set('specialtyId', specialtyId);
+  if (doctorId) filter.set('doctorId', doctorId);
+  const specialties = useQuery({ queryKey: ['specialties'], queryFn: () => api<Specialty[]>('/specialties') });
+  const doctors = useQuery({
+    queryKey: ['doctors', specialtyId],
+    queryFn: () => api<Doctor[]>('/doctors' + (specialtyId ? `?specialtyId=${specialtyId}` : '')),
+  });
+  const days = useQuery({
+    queryKey: ['slots', 'days', { specialtyId, doctorId }],
+    queryFn: () => api<DayCount[]>('/slots/days?' + filter.toString()),
+  });
+  const date = params.get('date') || days.data?.[0]?.date || '';
+  const slots = useInfiniteQuery({
+    queryKey: ['slots', { specialtyId, doctorId, date }],
+    initialPageParam: '',
+    enabled: !!date,
+    queryFn: ({ pageParam }) => {
+      const q = new URLSearchParams(filter);
+      q.set('date', date);
+      if (pageParam) q.set('cursor', pageParam);
+      return api<SlotPage>('/slots?' + q.toString());
+    },
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+  const moving = useQuery({ queryKey: ['visit', moveFrom], queryFn: () => api<VisitDetail>(`/appointments/${moveFrom}`), enabled: !!moveFrom });
+
+  const hold = useAction<Hold>({
+    invalidate: [['slots']],
+    onSuccess: (h) => navigate(`/find/hold/${h.holdId}?${params.toString()}`),
+  });
+  const pick = (slotId: string) => hold.mutate(
+    { path: '/holds', json: { slotId, priorVisitId: moveFrom || undefined, caseId: caseId || undefined,
+      patientId: isAdmin ? forPatientId : undefined } },
+    { onError: () => { slots.refetch(); days.refetch(); } });
 
   const setFilter = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
     if (key === 'specialtyId') next.delete('doctorId');
+    hold.reset();
     setParams(next, { replace: true });
   };
 
-  const specialties = useQuery({ queryKey: ['specialties'], queryFn: () => api<Specialty[]>('/specialties') });
-  const doctors = useQuery({
-    queryKey: ['doctors', specialtyId],
-    queryFn: () => api<Doctor[]>('/doctors' + (specialtyId ? `?specialtyId=${specialtyId}` : '')),
-  });
-
-  const slots = useInfiniteQuery({
-    queryKey: ['slots', { specialtyId, doctorId, date }],
-    initialPageParam: '',
-    queryFn: ({ pageParam }) => {
-      const q = new URLSearchParams();
-      if (specialtyId) q.set('specialtyId', specialtyId);
-      if (doctorId) q.set('doctorId', doctorId);
-      if (date) q.set('date', date);
-      if (pageParam) q.set('cursor', pageParam);
-      return api<SlotPage>('/slots?' + q.toString());
-    },
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
-  });
-
   const items = slots.data?.pages.flatMap((p) => p.items) ?? [];
-  const groups = groupByIstDate(items);
-  const days = nextIstDates(7);
+  const byDoctor = new Map<string, SlotItem[]>();
+  items.forEach((s) => byDoctor.set(s.doctorId, [...(byDoctor.get(s.doctorId) ?? []), s]));
   const doctorName = doctors.data?.find((d) => d.id === doctorId)?.displayName;
+  const free = new Map(days.data?.map((d) => [d.date, d.free]));
+  const nextDay = days.data?.find((d) => d.date > date)?.date;
+  const none = (slots.isSuccess && items.length === 0) || (days.isSuccess && !date);
+  const old = moving.data?.visit;
+  const joinPath = `/waitlist/new?doctorId=${doctorId}${moveFrom ? `&originalVisitId=${moveFrom}` : ''}`;
 
   return (
     <>
-      <Typography variant="h1">{moveFrom ? 'Choose a new time' : 'Find a time'}</Typography>
-      <Typography color="text.secondary" sx={{ mt: 1, maxWidth: '62ch' }}>
-        Times shown are free right now and start at least 20 minutes from now. All times are clinic time (IST).
-        {moveFrom && ' Your current visit stays booked until you confirm the new time.'}
-      </Typography>
-      {isAdmin && !params.get('patientId') && (
-        <Paper sx={{ mt: 2, p: 2, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Typography sx={{ fontWeight: 700 }}>Booking for</Typography>
-          <PatientPicker value={patient} onChange={setPatient} />
-          {!patient && <Typography variant="body2" color="text.secondary">Choose the patient first, then a time.</Typography>}
-        </Paper>
-      )}
+      <PageHeader title={moveFrom ? (isAdmin ? 'Find a new time' : 'Move your visit') : isAdmin ? 'Book for a patient' : 'Find a time'}
+        intro={old && `${isAdmin ? `${old.patientAlias} was booked for` : 'Your visit on'} ${dayAt(old.startAt)}${isAdmin ? '. That visit' : ''} stays booked until you confirm the new one.`} />
+      <Box component="section" role="search" aria-label="Filter times" sx={{ bgcolor: tokens.paper, borderRadius: { xs: '24px', sm: '32px' },
+        px: { xs: 3, sm: 4 }, py: 1.75, display: 'grid', columnGap: 5, rowGap: 0.5, gridTemplateColumns: { sm: 'repeat(auto-fit, minmax(200px, 1fr))' } }}>
+        {isAdmin && !givenPatient && <PatientPicker value={patient} onChange={setPatient} bare />}
+        {!moveFrom && <Pick bare label="Specialty" value={specialtyId} onChange={(v) => setFilter('specialtyId', v)}
+          options={[['', 'Any specialty'], ...(specialties.data ?? []).filter((s) => s.active).map((s): [string, string] => [s.id, s.name])]} />}
+        <Pick bare label="Doctor" value={doctorId} disabled={!!moveFrom} onChange={(v) => setFilter('doctorId', v)}
+          options={[['', 'Any doctor'], ...(doctors.data ?? []).map((d): [string, string] => [d.id, d.displayName])]} />
+        <DateField bare label="Day" value={date} free={days.data && free} onPick={(d) => setFilter('date', d)} />
+      </Box>
 
-      <Paper component="form" role="search" aria-label="Filter times" onSubmit={(e) => e.preventDefault()}
-        sx={{ mt: 3, p: 2.5, display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'flex-end' }}>
-        <TextField select label="Specialty" value={specialtyId} onChange={(e) => setFilter('specialtyId', e.target.value)}
-          slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }} sx={{ flex: '1 1 200px' }}>
-          <MenuItem value="">Any specialty</MenuItem>
-          {specialties.data?.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>) ?? []}
-        </TextField>
-        <TextField select label="Doctor" value={doctorId} onChange={(e) => setFilter('doctorId', e.target.value)}
-          slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }} sx={{ flex: '1 1 200px' }}>
-          <MenuItem value="">Any doctor</MenuItem>
-          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName}</MenuItem>) ?? []}
-        </TextField>
-        <Box component="fieldset" sx={{ border: 0, p: 0, m: 0, flex: '3 1 420px' }}>
-          <Typography component="legend" sx={{ fontWeight: 600, fontSize: 15, mb: 0.75 }}>Day</Typography>
-          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }}>
-            <DayPill label="Any day" active={!date} onClick={() => setFilter('date', '')} />
-            {days.map((d) => <DayPill key={d} label={shortDay(d)} active={date === d} onClick={() => setFilter('date', d)} />)}
-          </Stack>
-        </Box>
-      </Paper>
-
-      <Box aria-live="polite" sx={{ mt: 3 }}>
-        {slots.isLoading && <CircularProgress aria-label="Loading times" />}
-        {slots.isError && (
-          <Alert severity="error" action={<Button onClick={() => slots.refetch()}>Retry</Button>}>
-            {slots.error instanceof ApiError ? slots.error.message : 'Could not load times.'}
-          </Alert>
-        )}
+      <Box aria-live="polite">
         {hold.isError && (
-          <Alert severity="warning" sx={{ mb: 2 }} onClose={() => hold.reset()}>
-            {hold.error instanceof ApiError ? hold.error.message : 'Could not hold that time.'}
-            {hold.error instanceof ApiError && hold.error.code === 'SLOT_TAKEN' && ' Please pick another time.'}
+          <Alert severity="warning" sx={{ mt: 3.5 }} onClose={() => hold.reset()}>
+            {hold.error instanceof ApiError && hold.error.code === 'SLOT_TAKEN'
+              ? 'Someone else has just taken that time. The times below are up to date.'
+              : isAdmin && hold.error instanceof ApiError && hold.error.code === 'LIVE_RESERVATION_EXISTS'
+                ? 'This patient already has a time held or suggested. They need to answer it, or it has to run out, before you can hold another.'
+                : errorText(hold.error, 'Could not hold that time.')}
           </Alert>
         )}
-      </Box>
+        <ErrorNote error={slots.error ?? days.error} onRetry={() => (days.isError ? days.refetch() : slots.refetch())} />
+        {(slots.isLoading || days.isLoading) && <Loading label="Loading times" />}
 
-      {slots.isSuccess && items.length === 0 && (
-        <EmptyState doctorName={doctorName} date={date} onAnyDay={() => setFilter('date', '')}
-          onJoin={() => navigate(`/waitlist/new?doctorId=${doctorId}${moveFrom ? `&originalVisitId=${moveFrom}` : ''}`)} />
-      )}
-
-      {groups.map(([day, list]) => (
-        <Box component="section" key={day} sx={{ mt: 3.5 }} aria-labelledby={`day-${day}`}>
-          <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
-            <Typography variant="h2" id={`day-${day}`}>{dayLabel(day)}</Typography>
-            <Typography variant="body2" color="text.secondary">{list.length} {list.length === 1 ? 'time' : 'times'}</Typography>
-          </Stack>
-          <Box sx={{ mt: 1.5, display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))' }}>
-            {list.map((s) => (
-              <ButtonBase key={s.id} focusRipple onClick={() => pick(s.id)}
-                disabled={hold.isPending || (isAdmin && !forPatientId)}
-                aria-label={`Hold ${timeIst(s.startAt)} IST with ${s.doctorName}, ${s.durationMinutes} minutes, ${s.location}`}
-                sx={{ justifyContent: 'flex-start', textAlign: 'left', gap: 2, p: 2, bgcolor: tokens.paper,
-                  border: `1px solid ${tokens.line}`, borderRadius: '14px',
-                  '&:hover': { borderColor: tokens.brand }, '&.Mui-focusVisible': { outline: `3px solid ${tokens.hot}` } }}>
-                <Typography component="span" sx={{ fontSize: 34, fontWeight: 800, color: tokens.brand, fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>
-                  {timeIst(s.startAt)}
-                </Typography>
-                <Box component="span" sx={{ display: 'flex', flexDirection: 'column' }}>
-                  <b>{s.doctorName}</b>
-                  <Typography component="span" variant="body2" color="text.secondary">
-                    {s.specialty} · {s.durationMinutes} min · {s.location} · IST
-                  </Typography>
+        {items.length > 0 && (
+          <Box component="section" sx={{ mt: 7 }}>
+            <Typography variant="h2" sx={{ fontSize: 34 }}>{dayLabel(date)}</Typography>
+            {isAdmin && !forPatientId && <Typography color="textSecondary" sx={{ mt: 1 }}>Choose the patient first, then a time.</Typography>}
+            {[...byDoctor.values()].map((list) => (
+              <Box key={list[0].doctorId} sx={{ display: 'flex', flexWrap: 'wrap', gap: '16px 48px', py: 4, borderBottom: `1px solid ${tokens.line}` }}>
+                <Box sx={{ flex: '1 1 240px' }}>
+                  <Typography variant="h3" sx={{ fontSize: 24 }}>{list[0].doctorName}</Typography>
+                  <Typography color="textSecondary">{list[0].specialty}, {list[0].durationMinutes} minutes</Typography>
                 </Box>
-              </ButtonBase>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, flex: '3 1 480px', minWidth: 0 }}>
+                  {list.map((s) => (
+                    <TimePill key={s.id} time={timeIst(s.startAt)} disabled={hold.isPending || (isAdmin && !forPatientId)} onClick={() => pick(s.id)}
+                      label={`${timeIst(s.startAt)} IST with ${s.doctorName}, ${s.durationMinutes} minutes, ${s.location}`} />
+                  ))}
+                </Box>
+              </Box>
             ))}
+            {slots.hasNextPage && (
+              <Button variant="outlined" sx={{ mt: 4 }} onClick={() => slots.fetchNextPage()} disabled={slots.isFetchingNextPage}>Show more times</Button>
+            )}
           </Box>
-        </Box>
-      ))}
+        )}
 
-      {slots.hasNextPage && (
-        <Button variant="outlined" sx={{ mt: 3 }} onClick={() => slots.fetchNextPage()} disabled={slots.isFetchingNextPage}>
-          Show more times
-        </Button>
-      )}
-    </>
-  );
-}
-
-function DayPill({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <Button size="small" variant={active ? 'contained' : 'outlined'} aria-pressed={active} onClick={onClick}
-      sx={{ minHeight: 44 }}>
-      {label}
-    </Button>
-  );
-}
-
-function EmptyState({ doctorName, date, onAnyDay, onJoin }: {
-  doctorName?: string; date: string; onAnyDay: () => void; onJoin: () => void;
-}) {
-  const when = date ? ` on ${dayLabel(date)}` : '';
-  return (
-    <Paper component="section" sx={{ mt: 3.5, p: 4, display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'center' }}>
-      <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
-        <rect x="8" y="16" width="80" height="70" rx="10" fill="none" stroke={tokens.brand} strokeWidth="3" />
-        <path d="M8 36h80M30 8v16M66 8v16" stroke={tokens.brand} strokeWidth="3" />
-        <circle cx="48" cy="60" r="12" fill={tokens.brand2} />
-        <path d="M48 53v8l5 3" stroke={tokens.brand} strokeWidth="3" fill="none" />
-      </svg>
-      <Box sx={{ flex: '1 1 360px' }}>
-        <Typography variant="h2">No times match{when}{doctorName ? ` with ${doctorName}` : ''}</Typography>
-        <Typography color="text.secondary" sx={{ mt: 1, maxWidth: '62ch' }}>
-          {doctorName
-            ? `You can join the waiting list for ${doctorName}. When a time opens up, it is offered to people on the list one at a time, in the order they joined.`
-            : 'To join a waiting list, first choose a doctor.'}
-        </Typography>
-        <Stack direction="row" sx={{ mt: 2, gap: 1.5, flexWrap: 'wrap' }}>
-          <Button variant="contained" disabled={!doctorName} onClick={onJoin}>
-            {doctorName ? `Join the waiting list for ${doctorName}` : 'Join the waiting list'}
-          </Button>
-          {date && <Button variant="outlined" onClick={onAnyDay}>Try any day</Button>}
-        </Stack>
+        {none && (
+          <Box component="section" sx={{ mt: 7, maxWidth: 600 }}>
+            <Typography variant="h2" sx={{ fontSize: 34 }}>
+              No free times{date ? ` on ${dayLabel(date)}` : ''}{doctorName ? ` with ${doctorName}` : ''}
+            </Typography>
+            <Typography color="textSecondary" sx={{ mt: 1.5 }}>
+              {nextDay ? 'Try another day' : 'Try another doctor'}, or join the waiting list{doctorName ? '' : ' of a doctor'}. When a time opens it
+              is offered to one person at a time, in the order they joined.
+            </Typography>
+            <Stack direction="row" sx={{ mt: 3, gap: 1.5, flexWrap: 'wrap' }}>
+              <Button variant="contained" component={RouterLink} to={joinPath}>
+                {doctorName ? `Join the waiting list for ${doctorName}` : 'Join a waiting list'}
+              </Button>
+              {nextDay && <Button variant="outlined" onClick={() => setFilter('date', nextDay)}>See {dayLabel(nextDay)}</Button>}
+            </Stack>
+          </Box>
+        )}
       </Box>
-    </Paper>
+      <Outlet />
+    </>
   );
 }

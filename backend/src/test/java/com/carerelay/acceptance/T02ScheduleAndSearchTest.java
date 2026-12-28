@@ -175,6 +175,26 @@ class T02ScheduleAndSearchTest extends IntegrationTest {
     }
 
     @Test
+    void calendarCountsFreeTimesPerClinicLocalDay() throws Exception {
+        publish(doctor.profileId(), 0, mondaySchedule(30), 200);
+        Auth p = login(clinic.id(), "P001");
+        mvc.perform(get("/api/v1/slots/days").param("doctorId", doctor.profileId().toString()).with(p))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].date").value(MONDAY))
+                .andExpect(jsonPath("$[0].free").value(5));
+
+        // a booked time no longer counts, the same as in search
+        UUID first = jdbc.sql("SELECT id FROM slot WHERE doctor_id = ? ORDER BY start_at LIMIT 1")
+                .param(doctor.profileId()).query(UUID.class).single();
+        fx.book(clinic, first, fx.patient(clinic, "P002"));
+        mvc.perform(get("/api/v1/slots/days").with(p)).andExpect(jsonPath("$[0].free").value(4));
+
+        fx.doctor(clinic, "iyer", "Dr Iyer");
+        mvc.perform(get("/api/v1/slots/days").with(login(clinic.id(), "iyer"))).andExpect(status().isForbidden());
+    }
+
+    @Test
     void searchPagesWithCursor() throws Exception {
         // Mon-Fri 08:00-20:00 in 15-minute visits gives well over one page of 50
         StringBuilder rules = new StringBuilder();

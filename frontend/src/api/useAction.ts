@@ -4,8 +4,9 @@ import { api, newIdempotencyKey } from './client';
 
 export interface ActionRequest {
   path: string;
-  method?: 'POST' | 'PATCH' | 'DELETE';
+  method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   json?: unknown;
+  headers?: Record<string, string>;
 }
 
 /**
@@ -25,7 +26,7 @@ export function useAction<T = unknown>(opts: { invalidate?: QueryKey[]; onSucces
       return api<T>(req.path, {
         method: req.method ?? 'POST',
         json: req.json,
-        headers: { 'Idempotency-Key': intent.current.key },
+        headers: { ...req.headers, 'Idempotency-Key': intent.current.key },
       });
     },
     onSuccess: (data) => {

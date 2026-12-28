@@ -1,20 +1,36 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import {
-  Alert, Box, Button, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
-} from '@mui/material';
+import { Alert, Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import { api } from '../../api/client';
 import type { Absence, AbsencePreview, Doctor } from '../../api/types';
 import { useAction } from '../../api/useAction';
 import { useMe } from '../../auth/useMe';
-import { ConfirmDialog, ErrorNote, PageHeader, StatusChip, errorText, humanize } from '../../components/ui';
-import { slotLabel, todayIst, whenIst } from '../../time/ist';
+import { DateField } from '../../components/Calendar';
+import { say } from '../../components/toast';
+import { ErrorNote, PageHeader, Pick, Row, Rows, SectionTabs, TableBox, TimePick, errorText } from '../../components/ui';
+import { addDays, istDate, shortDay, shortWhen, timeIst, todayIst } from '../../time/ist';
+import { ABSENCE_REASONS, reasonWord } from '../../words';
+import { SCHEDULE_TABS } from '../DoctorSchedule';
 
-const REASONS = ['DOCTOR_LEAVE', 'DOCTOR_SICK', 'PROVIDER_CANCEL', 'CLINIC_CLOSURE'];
+const DAY_START = '00:00';
+const DAY_END = '23:59';
+
+/** "Mon 14 June to Tue 15 June", or with times when the period is only part of a day. */
+function period(from: string, to: string): string {
+  const [a, b] = [istDate(from), istDate(to)];
+  const whole = timeIst(from) === DAY_START && [DAY_END, DAY_START].includes(timeIst(to));
+  if (whole) {
+    const last = timeIst(to) === DAY_START ? addDays(b, -1) : b;
+    return a === last ? shortDay(a) : `${shortDay(a)} to ${shortDay(last)}`;
+  }
+  return a === b ? `${shortDay(a)}, ${timeIst(from)} to ${timeIst(to)}` : `${shortWhen(from)} to ${shortWhen(to)}`;
+}
+
+const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 /**
- * Block time (F34-F36): preview first (free slots, holds, offers and the visits that become cases), then apply.
- * Doctors block their own time; reception can block any doctor's.
+ * Time off (F34-F36): choose a period, see what it affects, then block it. Booked visits are never cancelled
+ * silently; each becomes a visit for reception to rebook. Doctors block their own time, reception any doctor's.
  */
 export function BlockTime() {
   const { data: me } = useMe();
@@ -22,112 +38,103 @@ export function BlockTime() {
   const doctors = useQuery({ queryKey: ['doctors', ''], queryFn: () => api<Doctor[]>('/doctors'), enabled: isAdmin });
   const [chosen, setChosen] = useState('');
   const doctorId = isAdmin ? chosen || doctors.data?.[0]?.id || '' : me?.profile.doctorId ?? '';
-  const [fromDate, setFromDate] = useState(todayIst());
-  const [fromTime, setFromTime] = useState('00:00');
-  const [toDate, setToDate] = useState(todayIst());
-  const [toTime, setToTime] = useState('23:59');
+  const today = todayIst();
+  const [days, setDays] = useState({ from: today, to: today });
+  const [fromTime, setFromTime] = useState(DAY_START);
+  const [toTime, setToTime] = useState(DAY_END);
   const [reason, setReason] = useState('DOCTOR_LEAVE');
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const body = { doctorId, from: `${fromDate}T${fromTime}:00+05:30`, to: `${toDate}T${toTime}:00+05:30`, reasonCode: reason };
+  const body = { doctorId, from: `${days.from}T${fromTime}:00+05:30`, to: `${days.to}T${toTime}:00+05:30`, reasonCode: reason };
 
-  const absences = useQuery({
-    queryKey: ['absences', doctorId],
-    queryFn: () => api<Absence[]>(`/absences${doctorId ? `?doctorId=${doctorId}` : ''}`),
-    enabled: !!doctorId,
-  });
+  const absences = useQuery({ queryKey: ['absences', isAdmin ? '' : doctorId], enabled: isAdmin || !!doctorId,
+    queryFn: () => api<Absence[]>(`/absences${isAdmin ? '' : `?doctorId=${doctorId}`}`) });
   const preview = useAction<AbsencePreview>();
   const create = useAction<{ casesCreated: number; blockedSlots: number }>({
-    invalidate: [['absences'], ['cases'], ['board'], ['daySlots']],
-    onSuccess: () => { setConfirmOpen(false); preview.reset(); },
+    invalidate: [['absences'], ['cases'], ['board'], ['daySlots'], ['roster'], ['slots']],
+    onSuccess: (r) => {
+      preview.reset();
+      say(r.casesCreated ? `Blocked. ${plural(r.casesCreated, 'visit is', 'visits are')} now with reception to rebook.` : 'Blocked.');
+    },
   });
-  const lift = useAction({ invalidate: [['absences'], ['board'], ['daySlots']] });
+  const lift = useAction({ invalidate: [['absences'], ['board'], ['daySlots'], ['slots']], onSuccess: () => say('Lifted. Free times are back in search.') });
+  const change = <T,>(set: (v: T) => void) => (v: T) => { set(v); preview.reset(); create.reset(); };
+  const active = absences.data?.filter((a) => a.status === 'ACTIVE') ?? [];
+  const p = preview.data;
 
   return (
     <>
-      <PageHeader title="Block time"
-        intro="Blocked times disappear from search at once. Booked visits in the period become cases for reception to rebook; they are never silently cancelled." />
-      <Paper sx={{ p: 3, display: 'grid', gap: 2, maxWidth: 860 }}>
-        {isAdmin && (
-          <TextField select label="Doctor" value={doctorId} onChange={(e) => setChosen(e.target.value)} sx={{ maxWidth: 320 }}>
-            {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName}</MenuItem>) ?? []}
-          </TextField>
-        )}
-        <Stack direction="row" sx={{ gap: 2, flexWrap: 'wrap' }}>
-          <TextField type="date" label="From day" value={fromDate} onChange={(e) => setFromDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-          <TextField type="time" label="From time (IST)" value={fromTime} onChange={(e) => setFromTime(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-          <TextField type="date" label="To day" value={toDate} onChange={(e) => setToDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-          <TextField type="time" label="To time (IST)" value={toTime} onChange={(e) => setToTime(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-          <TextField select label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} sx={{ minWidth: 200 }}>
-            {REASONS.map((r) => <MenuItem key={r} value={r}>{humanize(r)}</MenuItem>)}
-          </TextField>
-        </Stack>
-        <Box>
-          <Button variant="outlined" disabled={!doctorId || preview.isPending}
-            onClick={() => preview.mutate({ path: '/absences/preview', json: body })}>Preview impact</Button>
+      <PageHeader tight title={isAdmin ? 'Schedules' : 'Time off'}
+        intro={!isAdmin && 'Blocked times leave search at once. Booked visits are never cancelled silently: reception finds each patient a new time.'} />
+      {isAdmin && <SectionTabs items={SCHEDULE_TABS} />}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '1fr 1fr' }, gap: '56px 72px', mt: isAdmin ? 0 : 6 }}>
+        <Box component="section">
+          <Typography variant="h2">Block a period</Typography>
+          <Stack sx={{ gap: 2.5, mt: 2.5 }}>
+            {isAdmin && <Pick label="Doctor" value={doctorId} onChange={change(setChosen)} options={(doctors.data ?? []).map((d): [string, string] => [d.id, d.displayName])} />}
+            <DateField range label="Days" value={days.from} to={days.to} min={today} onPick={(from, to) => change(setDays)({ from, to })} />
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 3 }}>
+              <TimePick label="From" value={fromTime} onChange={change(setFromTime)} extra={[[DAY_START, 'Start of day']]} />
+              <TimePick label="Until" value={toTime} onChange={change(setToTime)} extra={[[DAY_END, 'End of day']]} />
+            </Box>
+            <Pick label="Reason" value={reason} onChange={change(setReason)} options={ABSENCE_REASONS.map((r): [string, string] => [r, reasonWord(r)])} />
+            <Button variant="contained" sx={{ alignSelf: 'flex-start', mt: 1 }} disabled={!doctorId || preview.isPending}
+              onClick={() => preview.mutate({ path: '/absences/preview', json: body })}>See what this affects</Button>
+          </Stack>
         </Box>
-        {preview.isError && <Alert severity="error">{errorText(preview.error)}</Alert>}
-        {preview.data && (
-          <Box>
-            <Typography sx={{ fontWeight: 700 }}>
-              {preview.data.freeSlots} free times will be blocked · {preview.data.holds} holds and {preview.data.offers} offers withdrawn ·{' '}
-              {preview.data.visits.length} booked visits become cases
-            </Typography>
-            {preview.data.activeSessions.length > 0 && (
-              <Alert severity="warning" sx={{ mt: 1 }}>
-                {preview.data.activeSessions.length} patient(s) are checked in or being seen in this period. Finish those visits first.
-              </Alert>
-            )}
-            {preview.data.visits.length > 0 && (
-              <Table size="small" sx={{ mt: 1 }}>
-                <TableHead><TableRow><TableCell>Patient</TableCell><TableCell>Time</TableCell><TableCell>Reference</TableCell></TableRow></TableHead>
-                <TableBody>
-                  {preview.data.visits.map((v) => (
-                    <TableRow key={v.visitId}><TableCell>{v.patientAlias}</TableCell>
-                      <TableCell>{slotLabel(v.startAt, v.endAt)}</TableCell><TableCell>{v.referenceCode}</TableCell></TableRow>
+        <Box component="section" aria-live="polite">
+          <Typography variant="h2">What it affects</Typography>
+          {preview.isError && <Alert severity="error" sx={{ mt: 2.5 }}>{errorText(preview.error)}</Alert>}
+          {!p && !preview.isError && <Typography color="textSecondary" sx={{ mt: 2.5, maxWidth: '44ch' }}>Choose the days, then check. Nothing is blocked until you confirm.</Typography>}
+          {p && (
+            <>
+              <Typography sx={{ mt: 2.5, mb: 2.5, fontSize: 18 }}>
+                {p.visits.length ? `${plural(p.visits.length, 'booked visit needs', 'booked visits need')} a new time. ` : 'No booked visit is affected. '}
+                {plural(p.freeSlots, 'free time closes', 'free times close')}
+                {p.holds + p.offers > 0 && `, and ${plural(p.holds + p.offers, 'open offer or hold is', 'open offers or holds are')} withdrawn`}.
+              </Typography>
+              {p.visits.length > 0 && (
+                <Rows label="Visits to rebook">
+                  {p.visits.map((v) => (
+                    <Row key={v.visitId} sx={{ py: 1.5 }}><Box component="span" sx={{ flex: 1 }}>{v.patientAlias}</Box><Box component="span" sx={{ color: 'text.secondary' }}>{shortWhen(v.startAt)}</Box></Row>
                   ))}
-                </TableBody>
-              </Table>
-            )}
-            <Button sx={{ mt: 2 }} variant="contained" color="error" disabled={preview.data.activeSessions.length > 0}
-              onClick={() => setConfirmOpen(true)}>Block this time</Button>
-          </Box>
-        )}
-        {create.isSuccess && (
-          <Alert severity="success">Blocked {create.data.blockedSlots} times; {create.data.casesCreated} cases opened.</Alert>
-        )}
-      </Paper>
+                </Rows>
+              )}
+              {p.activeSessions.length > 0 && (
+                <Alert severity="warning" sx={{ mt: 2.5 }}>
+                  {plural(p.activeSessions.length, 'patient is', 'patients are')} checked in or being seen in this period. Finish those visits first.
+                </Alert>
+              )}
+              {create.isError && <Alert severity="error" sx={{ mt: 2.5 }}>{errorText(create.error)}</Alert>}
+              <Button variant="contained" color="error" sx={{ mt: 3.5 }} disabled={p.activeSessions.length > 0 || create.isPending}
+                onClick={() => create.mutate({ path: '/absences', json: body })}>{days.from === days.to ? 'Block this time' : 'Block these days'}</Button>
+            </>
+          )}
+        </Box>
+      </Box>
 
-      <Typography variant="h2" sx={{ mt: 4, mb: 1.5 }}>Blocked periods</Typography>
-      <ErrorNote error={absences.error ?? lift.error} />
-      <Paper>
-        <Table>
-          <TableHead><TableRow><TableCell>Doctor</TableCell><TableCell>Period</TableCell><TableCell>Reason</TableCell>
-            <TableCell>Cases (open/moved/closed)</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
-          <TableBody>
-            {absences.data?.map((a) => (
-              <TableRow key={a.id}>
-                <TableCell>{a.doctorName}</TableCell>
-                <TableCell>{whenIst(a.from)} to {whenIst(a.to)}</TableCell>
-                <TableCell>{humanize(a.reasonCode)}</TableCell>
-                <TableCell>{a.openCases} / {a.movedCases} / {a.closedCases}</TableCell>
-                <TableCell><StatusChip status={a.status} /></TableCell>
-                <TableCell>
-                  {a.status === 'ACTIVE' && (
-                    <Button size="small" disabled={a.openCases > 0} title={a.openCases > 0 ? 'Resolve open cases first' : ''}
-                      onClick={() => lift.mutate({ path: `/absences/${a.id}/lift` })}>Lift</Button>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </Paper>
-
-      <ConfirmDialog open={confirmOpen} title="Block this time?" confirmLabel="Block time" danger busy={create.isPending}
-        onClose={() => setConfirmOpen(false)} onConfirm={() => create.mutate({ path: '/absences', json: body })}>
-        <Typography>Search stops showing these times immediately, and affected patients are told their visit needs a new time.</Typography>
-        {create.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorText(create.error)}</Alert>}
-      </ConfirmDialog>
+      <Box component="section" sx={{ mt: 10 }}>
+        <Typography variant="h2" sx={{ mb: 3 }}>Blocked periods</Typography>
+        <ErrorNote error={absences.error ?? lift.error} />
+        {absences.data && active.length === 0 && <Typography color="textSecondary">Nothing is blocked.</Typography>}
+        {active.length > 0 && (
+          <TableBox>
+            <Table>
+              <TableHead><TableRow><TableCell>Period</TableCell><TableCell>Doctor</TableCell><TableCell>Reason</TableCell><TableCell>Visits to rebook</TableCell><TableCell><span /></TableCell></TableRow></TableHead>
+              <TableBody>
+                {active.map((a) => (
+                  <TableRow key={a.id}>
+                    <TableCell component="th" scope="row" sx={{ fontWeight: 500 }}>{period(a.from, a.to)}</TableCell>
+                    <TableCell>{a.doctorName}</TableCell>
+                    <TableCell>{reasonWord(a.reasonCode)}</TableCell>
+                    <TableCell>{a.openCases + a.movedCases + a.closedCases === 0 ? 'None' : `${a.openCases} open, ${a.movedCases} moved, ${a.closedCases} closed`}</TableCell>
+                    <TableCell>{a.openCases > 0 ? <Box component="span" sx={{ color: 'text.secondary' }}>Lift once every visit is settled</Box>
+                      : <Button variant="text" disabled={lift.isPending} onClick={() => lift.mutate({ path: `/absences/${a.id}/lift` })}>Lift</Button>}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableBox>
+        )}
+      </Box>
     </>
   );
 }

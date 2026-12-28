@@ -1,5 +1,5 @@
 import { createBrowserRouter, Navigate } from 'react-router';
-import { Layout } from './components/TopBar';
+import { Layout } from './components/Layout';
 import { RequireRole } from './auth/RequireRole';
 import { Login } from './routes/Login';
 import { Register } from './routes/Register';
@@ -9,8 +9,7 @@ import { NotFound } from './routes/NotFound';
 import { HoldReview } from './routes/patient/HoldReview';
 import { Visits } from './routes/patient/Visits';
 import { VisitDetail } from './routes/patient/VisitDetail';
-import { Waitlist } from './routes/patient/Waitlist';
-import { WaitlistNew } from './routes/patient/WaitlistNew';
+import { Waitlist, WaitlistNew } from './routes/patient/Waitlist';
 import { Inbox } from './routes/patient/Inbox';
 import { OfferPage } from './routes/patient/OfferPage';
 import { ProposalPage } from './routes/patient/ProposalPage';
@@ -36,17 +35,17 @@ function Home() {
 export const routes = [
   { path: '/login', element: <Login /> },
   { path: '/register', element: <Register /> },
+  // an offer has the screen to itself: no menu, only the time and the answer
+  { element: <RequireRole roles={['PATIENT', 'ADMIN']} />, children: [{ path: '/inbox/offers/:offerId', element: <OfferPage /> }] },
   {
     element: <Layout />,
     children: [
       {
         element: <RequireRole roles={['PATIENT', 'ADMIN']} />,
         children: [
-          { path: '/find', element: <Find /> },
-          { path: '/find/hold/:holdId', element: <HoldReview /> },
+          { path: '/find', element: <Find />, children: [{ path: 'hold/:holdId', element: <HoldReview /> }] },
           { path: '/visits/:id', element: <VisitDetail /> },
           { path: '/waitlist/new', element: <WaitlistNew /> },
-          { path: '/inbox/offers/:offerId', element: <OfferPage /> },
         ],
       },
       {

@@ -42,6 +42,14 @@ public class SlotController {
         return search.search(CurrentActor.require(), doctorId, specialtyId, date, cursor);
     }
 
+    /** Free times per day, so the calendar can show which days are worth opening. */
+    @GetMapping("/slots/days")
+    @PreAuthorize("hasAnyRole('PATIENT','ADMIN')")
+    public List<SlotSearchService.DayCount> slotDays(@RequestParam(required = false) UUID doctorId,
+                                                     @RequestParam(required = false) UUID specialtyId) {
+        return search.days(CurrentActor.require(), doctorId, specialtyId);
+    }
+
     public record DaySlot(UUID id, OffsetDateTime startAt, OffsetDateTime endAt, String status) {}
 
     public record DayView(UUID doctorId, LocalDate date, List<DaySlot> items, OffsetDateTime serverNow) {}

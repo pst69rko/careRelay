@@ -1,79 +1,88 @@
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router';
-import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, Stack, Typography } from '@mui/material';
 import { api } from '../../api/client';
 import type { Booked, Hold } from '../../api/types';
 import { useAction } from '../../api/useAction';
-import { Countdown, ErrorNote, Loading, PageHeader, errorText, useSecondsLeft } from '../../components/ui';
-import { slotLabel } from '../../time/ist';
+import { useMe } from '../../auth/useMe';
+import { Dial, ErrorNote, Loading, errorText, useSecondsLeft } from '../../components/ui';
+import { dayAt, whenIst } from '../../time/ist';
 import { tokens } from '../../theme';
 
+const HOLD_SECONDS = 300;
+
 /**
- * /find/hold/:holdId (F14-F18): the time is held for 5 minutes. The countdown uses server time. For a move the
- * current visit is shown and stays booked until confirmation.
+ * /find/hold/:holdId (F14-F18): the confirmation on top of the search. The time is held for 5 minutes by server time.
+ * For a move, the current visit stays booked until this is confirmed.
  */
 export function HoldReview() {
   const { holdId } = useParams();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
+  const { data: me } = useMe();
+  const staff = me?.role === 'ADMIN';
+  const back = () => navigate(`/find?${params.toString()}`, { replace: true });
   const hold = useQuery({ queryKey: ['hold', holdId], queryFn: () => api<Hold>(`/holds/${holdId}`) });
-  const confirm = useAction<Booked>({
-    invalidate: [['visits'], ['slots']],
-    onSuccess: (b) => navigate(`/visits/${b.appointmentId}?booked=1`),
-  });
-  const release = useAction({ invalidate: [['slots']], onSuccess: () => navigate('/find') });
+  const confirm = useAction<Booked>({ invalidate: [['visits'], ['visit'], ['slots'], ['board'], ['cases']] });
+  const release = useAction({ invalidate: [['slots']] });
   const left = useSecondsLeft(hold.data?.expiresAt);
 
-  if (hold.isLoading) return <Loading />;
-  if (hold.isError || !hold.data) return <ErrorNote error={hold.error} onRetry={() => hold.refetch()} />;
   const h = hold.data;
-  const active = h.state === 'ACTIVE' && left > 0;
-  const move = !!h.priorVisitId;
+  const move = !!h?.priorVisitId;
+  const booked = confirm.data ?? (h?.state === 'CONSUMED' ? h : null);
+  const reference = confirm.data?.referenceCode;
+  const active = h?.state === 'ACTIVE' && left > 0;
+  const done = () => navigate(staff ? (h?.caseId ? '/admin/cases' : '/admin/board') : '/visits');
+  const giveUp = () => {
+    if (booked) return done();
+    if (active) release.mutate({ path: `/holds/${h.holdId}`, method: 'DELETE' });
+    back();
+  };
 
   return (
-    <>
-      <PageHeader title={move ? 'Confirm your new time' : 'Confirm your visit'}
-        intro="We are holding this time for you. Nobody else can take it until the timer runs out." />
-      <Paper sx={{ p: 3, maxWidth: 720 }}>
-        <Stack direction="row" sx={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
-          <Box>
-            <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 700 }}>
-              {move ? 'New time' : 'Your time'}
-            </Typography>
-            <Typography sx={{ fontSize: 26, fontWeight: 800, color: tokens.brand }}>
-              {slotLabel(h.startAt, h.endAt)}
-            </Typography>
-            <Typography color="text.secondary">{h.doctorName} · {h.location}</Typography>
-            {h.patientAlias && <Typography variant="body2" color="text.secondary">For patient {h.patientAlias}</Typography>}
+    <Dialog open onClose={giveUp} aria-labelledby="hold-title" fullWidth slotProps={{ paper: { sx: { maxWidth: 520, textAlign: 'center' } } }}>
+      {hold.isLoading && <Loading label="Loading your time" />}
+      {hold.isError && <Box><ErrorNote error={hold.error} onRetry={() => hold.refetch()} /><Button variant="outlined" onClick={back}>See free times</Button></Box>}
+
+      {h && booked && (
+        <>
+          <Box component="svg" width="72" height="72" viewBox="0 0 72 72" fill="none" stroke={tokens.pine} strokeWidth="1.5" aria-hidden="true" sx={{ mx: 'auto', mt: 1 }}>
+            <circle cx="36" cy="36" r="34" /><path d="M23 37l9 9 18-20" strokeWidth="2" />
           </Box>
-          <Countdown until={h.expiresAt} label="Held for" />
-        </Stack>
-        {move && h.currentVisit && (
-          <Alert severity="info" sx={{ mt: 2 }}>
-            Your current visit ({h.currentVisit.referenceCode}, {slotLabel(h.currentVisit.startAt, h.currentVisit.endAt)})
-            stays booked until you confirm. Confirming moves it; there is no gap and no double booking.
-          </Alert>
-        )}
-        {!active && (
-          <Alert severity="warning" sx={{ mt: 2 }}>
-            This hold has ended and the time was released. Please choose a time again.
-          </Alert>
-        )}
-        {confirm.isError && <Alert severity="error" sx={{ mt: 2 }}>{errorText(confirm.error)}</Alert>}
-        <Stack direction="row" sx={{ mt: 3, gap: 1.5, flexWrap: 'wrap' }}>
-          <Button variant="contained" size="large" disabled={!active || confirm.isPending}
-            onClick={() => confirm.mutate({ path: `/holds/${h.holdId}/confirm` })}>
-            {move ? 'Confirm the move' : 'Confirm booking'}
-          </Button>
-          {active ? (
-            <Button variant="outlined" size="large" disabled={release.isPending}
-              onClick={() => release.mutate({ path: `/holds/${h.holdId}`, method: 'DELETE' })}>
-              Release and choose another
+          <Typography variant="h2" id="hold-title" sx={{ fontSize: 36, mt: 3 }}>{staff ? (move ? 'Visit moved' : 'Visit booked') : move ? 'Your visit is moved' : 'You are booked'}</Typography>
+          <Typography sx={{ mt: 1.5, fontSize: 18 }}>{dayAt(h.startAt)} with {h.doctorName}</Typography>
+          <Typography color="textSecondary" sx={{ mt: 0.5 }}>
+            {reference && `Reference ${reference}. `}A confirmation is in {staff ? `${h.patientAlias}'s` : 'your'} inbox.
+          </Typography>
+          <Button variant="contained" sx={{ mt: 3.5 }} onClick={done}>Done</Button>
+        </>
+      )}
+
+      {h && !booked && active && (
+        <>
+          <Dial until={h.expiresAt} total={HOLD_SECONDS} caption={staff ? `held for ${h.patientAlias}` : 'held for you'} />
+          <Typography variant="h2" id="hold-title" sx={{ fontSize: { xs: 28, sm: 34 }, mt: 2.5 }}>{whenIst(h.startAt)}</Typography>
+          <Typography color="textSecondary" sx={{ mt: 1 }}>{h.doctorName}{staff && ` for ${h.patientAlias}`}, {h.location}</Typography>
+          {h.currentVisit && <Typography color="textSecondary" sx={{ mt: 1 }}>This replaces {dayAt(h.currentVisit.startAt)}.</Typography>}
+          {confirm.isError && <Alert severity="error" sx={{ mt: 2, textAlign: 'left' }}>{errorText(confirm.error)}</Alert>}
+          <Stack sx={{ mt: 3.5, gap: 0.5 }}>
+            <Button variant="contained" disabled={confirm.isPending} onClick={() => confirm.mutate({ path: `/holds/${h.holdId}/confirm` })}>
+              {move ? (staff ? 'Move the visit' : 'Move my visit') : staff ? 'Book this visit' : 'Confirm visit'}
             </Button>
-          ) : (
-            <Button component={RouterLink} to="/find" variant="outlined" size="large">Choose a time</Button>
-          )}
-        </Stack>
-      </Paper>
-    </>
+            <Button variant="text" sx={{ alignSelf: 'center' }} onClick={giveUp}>Choose another time</Button>
+          </Stack>
+        </>
+      )}
+
+      {h && !booked && !active && (
+        <>
+          <Typography variant="h2" id="hold-title" sx={{ fontSize: 34 }}>This time was released</Typography>
+          <Typography color="textSecondary" sx={{ mt: 1.5, mb: 3.5 }}>
+            Times are held for 5 minutes. {move ? 'Your current visit has not changed. ' : ''}Choose a time again.
+          </Typography>
+          <Button variant="contained" onClick={back}>See free times</Button>
+        </>
+      )}
+    </Dialog>
   );
 }
