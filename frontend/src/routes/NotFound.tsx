@@ -1,12 +1,12 @@
-import { Button, Typography } from '@mui/material';
+import { Button } from '@mui/material';
 import { Link } from 'react-router';
+import { PageHeader } from '../components/ui';
 
 export function NotFound() {
   return (
     <>
-      <Typography variant="h1">Page not found</Typography>
-      <Typography color="text.secondary" sx={{ mt: 1 }}>This page does not exist, or you do not have access to it.</Typography>
-      <Button component={Link} to="/" variant="contained" sx={{ mt: 3 }}>Go to start</Button>
+      <PageHeader title="Page not found" intro="This page does not exist, or you do not have access to it." />
+      <Button component={Link} to="/" variant="contained">Go to the start</Button>
     </>
   );
 }

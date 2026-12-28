@@ -14,6 +14,7 @@ export interface Specialty {
   id: string;
   name: string;
   active: boolean;
+  version: number;
 }
 
 export interface Doctor {
@@ -21,9 +22,24 @@ export interface Doctor {
   displayName: string;
   specialtyId: string;
   specialty: string;
+  locationId: string;
   location: string;
+  defaultDurationMinutes: number;
   durations: number[];
   active: boolean;
+  version: number;
+}
+
+export interface ClinicLocation {
+  id: string;
+  name: string;
+  addressLine: string | null;
+  version: number;
+}
+
+export interface DayCount {
+  date: string;
+  free: number;
 }
 
 export interface SlotItem {
@@ -50,6 +66,7 @@ export interface ScheduleRule {
   effectiveFrom: string;
   effectiveTo: string | null;
   durationMinutes: number;
+  locationId: string | null;
   breaks: { localStart: string; localEnd: string }[];
 }
 
@@ -58,7 +75,15 @@ export interface Schedule {
   scheduleVersion: number;
   defaultDurationMinutes: number;
   rules: ScheduleRule[];
-  exceptions: { id: string; kind: string; startAt: string; endAt: string; reasonCode: string }[];
+  exceptions: { id: string; kind: string; startAt: string; endAt: string; reasonCode: string; absenceId: string | null }[];
+}
+
+export interface SchedulePreview {
+  added: { startAt: string }[];
+  retired: { startAt: string }[];
+  conflicts: { startAt: string; status: string }[];
+  affectedBookings: number;
+  unchanged: number;
 }
 
 export interface DaySlots {

@@ -1,26 +1,35 @@
-import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
-import { api, ApiError } from '../api/client';
-import type { DaySlots, Doctor, Schedule } from '../api/types';
+import { Link as RouterLink } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { Box, Button, ButtonBase, Typography } from '@mui/material';
+import { api } from '../api/client';
+import type { Board, BoardItem, DaySlots, Doctor, Roster, Schedule } from '../api/types';
 import { useMe } from '../auth/useMe';
-import { dayLabel, nextIstDates, rangeIst, shortDay, WEEKDAYS } from '../time/ist';
+import { Calendar, DateField } from '../components/Calendar';
+import { ErrorNote, Facts, Loading, PageHeader, Pick, Row, Rows, SectionTabs, SidePanel, Status, display } from '../components/ui';
+import { HoursEditor } from '../schedule/HoursEditor';
+import { describeWeek, weekOn } from '../schedule/hours';
+import { dayLabel, serverNow, shortDay, timeIst, todayIst, whenIst } from '../time/ist';
 import { tokens } from '../theme';
+import { describeSlot } from '../words';
 
-const STATUS: Record<string, { label: string; fg: string; bg: string }> = {
-  AVAILABLE: { label: 'Free', fg: tokens.avail, bg: tokens.avail2 },
-  HELD: { label: 'Held', fg: tokens.held, bg: tokens.held2 },
-  OFFERED: { label: 'Offered', fg: tokens.brand, bg: tokens.brand2 },
-  BOOKED: { label: 'Booked', fg: tokens.brand, bg: tokens.brand2 },
-  RECOVERY: { label: 'Recovery', fg: tokens.brand, bg: '#fff' },
-  REVIEW: { label: 'Review', fg: tokens.review, bg: tokens.review2 },
-  BLOCKED: { label: 'Blocked', fg: tokens.block, bg: tokens.block2 },
-};
+export const SCHEDULE_TABS = [{ to: '/admin/schedules', label: 'Visits' }, { to: '/admin/absences', label: 'Time off' }];
+
+/** The doctor's own API gives visits and times apart; put them together the way the front desk board has them. */
+function joinDay(roster: Roster, slots: DaySlots): BoardItem[] {
+  const byStart = new Map(slots.items.map((s): [string, BoardItem] => [s.startAt, { slotId: s.id, startAt: s.startAt, endAt: s.endAt, slotStatus: s.status,
+    visit: null, reservation: null, vacancy: null, flags: [] }]));
+  for (const r of roster.items) {
+    const slot = byStart.get(r.startAt);
+    byStart.set(r.startAt, { slotId: slot?.slotId ?? r.appointmentId, startAt: r.startAt, endAt: r.endAt, slotStatus: slot?.slotStatus ?? 'BOOKED', reservation: null,
+      vacancy: null, flags: r.flags, visit: { id: r.appointmentId, patientAlias: r.patientAlias, patientId: '', status: r.status, version: r.version, referenceCode: '', bookingChannel: '' } });
+  }
+  return [...byStart.values()].sort((a, b) => a.startAt.localeCompare(b.startAt));
+}
 
 /**
- * Doctor "My schedule" and admin "Schedules": weekly hours and the generated times per day (Week 1 exit
- * criterion: generated schedule visible in the browser). The hours editor with preview and publish comes later;
- * the API for it already exists.
+ * /doctor/schedule and /admin/schedules: one day at a time. The day's appointments are on the left, and a calendar
+ * that is always open is on the right (on a phone, a date field above the list).
  */
 export function DoctorSchedule() {
   const { data: me } = useMe();
@@ -28,103 +37,113 @@ export function DoctorSchedule() {
   const doctors = useQuery({ queryKey: ['doctors', ''], queryFn: () => api<Doctor[]>('/doctors'), enabled: isAdmin });
   const [chosen, setChosen] = useState('');
   const doctorId = isAdmin ? chosen || doctors.data?.[0]?.id || '' : me?.profile.doctorId ?? '';
-  const days = nextIstDates(7);
-  const [day, setDay] = useState(days[0]);
+  const doctorName = isAdmin ? doctors.data?.find((d) => d.id === doctorId)?.displayName : me?.profile.displayName;
+  const [day, setDay] = useState(todayIst());
+  const [picked, setPicked] = useState<BoardItem | null>(null);
+  const [editing, setEditing] = useState(false);
 
-  const schedule = useQuery({
-    queryKey: ['schedule', doctorId],
-    queryFn: () => api<Schedule>(`/doctors/${doctorId}/schedule`),
-    enabled: !!doctorId,
+  const schedule = useQuery({ queryKey: ['schedule', doctorId], queryFn: () => api<Schedule>(`/doctors/${doctorId}/schedule`), enabled: !!doctorId });
+  const board = useQuery({
+    queryKey: ['board', day, doctorId],
+    queryFn: () => api<Board>(`/admin/board?date=${day}&doctorId=${doctorId}`),
+    enabled: isAdmin && !!doctorId,
   });
+  const roster = useQuery({ queryKey: ['roster', day], queryFn: () => api<Roster>(`/roster?date=${day}`), enabled: !isAdmin && !!doctorId });
   const slots = useQuery({
     queryKey: ['daySlots', doctorId, day],
     queryFn: () => api<DaySlots>(`/doctors/${doctorId}/slots?date=${day}`),
-    enabled: !!doctorId,
+    enabled: !isAdmin && !!doctorId,
   });
 
-  const byDay = new Map<number, Schedule['rules']>();
-  schedule.data?.rules.forEach((r) => byDay.set(r.weekday, [...(byDay.get(r.weekday) ?? []), r]));
+  const items = isAdmin ? board.data?.doctors[0]?.items : roster.data && slots.data && joinDay(roster.data, slots.data);
+  const error = board.error ?? roster.error ?? slots.error;
+  const seen = (items ?? []).map((it) => ({ it, w: describeSlot(it, timeIst) }));
+  const rows = seen.filter(({ w }) => w.who);
+  const visits = seen.filter(({ it }) => it.visit).length;
+  const free = seen.filter(({ it }) => it.slotStatus === 'AVAILABLE' && !it.visit && new Date(it.startAt) > serverNow());
+  const blocked = seen.filter(({ it }) => it.slotStatus === 'BLOCKED');
+  const summary = [
+    visits > 0 && `${visits} ${visits === 1 ? 'visit' : 'visits'}.`,
+    blocked.length > 0 && (blocked.length === seen.length ? 'Time off all day.' : `Blocked from ${timeIst(blocked[0].it.startAt)} to ${timeIst(blocked.at(-1)!.it.endAt)}.`),
+    items?.length === 0 && 'No hours on this day.',
+  ].filter(Boolean).join(' ') || 'No visits.';
+  const hours = schedule.data && describeWeek(weekOn(schedule.data.rules, todayIst()));
+  // Hours published for a later day are named here, so publishing has a visible result before they start.
+  const nextStart = schedule.data?.rules.map((r) => r.effectiveFrom).filter((d) => d > todayIst()).sort()[0];
+  const nextHours = nextStart && describeWeek(weekOn(schedule.data!.rules, nextStart));
+  const pickDay = (d: string) => { setDay(d); setPicked(null); };
+  const p = picked && describeSlot(picked, timeIst);
 
   return (
     <>
-      <Typography variant="h1">{isAdmin ? 'Schedules' : 'My schedule'}</Typography>
-      <Typography color="text.secondary" sx={{ mt: 1, maxWidth: '62ch' }}>
-        Weekly hours turn into bookable times for the next 28 days. All times are clinic time (IST).
-      </Typography>
-
-      {isAdmin && (
-        <TextField select label="Doctor" value={doctorId} onChange={(e) => setChosen(e.target.value)} sx={{ mt: 3, minWidth: 260 }}>
-          {doctors.data?.map((d) => <MenuItem key={d.id} value={d.id}>{d.displayName} · {d.specialty}</MenuItem>) ?? []}
-        </TextField>
-      )}
-
-      {(schedule.isError || slots.isError) && (
-        <Alert severity="error" sx={{ mt: 3 }}>
-          {[schedule.error, slots.error].find((e) => e instanceof ApiError)?.message ?? 'Could not load the schedule.'}
-        </Alert>
-      )}
-
-      <Box sx={{ mt: 3, display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
-        <Paper component="section" sx={{ p: 2.5, flex: '1 1 320px' }} aria-labelledby="hours-h">
-          <Typography variant="h2" id="hours-h">Weekly hours</Typography>
-          {schedule.isLoading && <CircularProgress sx={{ mt: 2 }} aria-label="Loading hours" />}
-          {schedule.data && schedule.data.rules.length === 0 && (
-            <Typography color="text.secondary" sx={{ mt: 1.5 }}>No hours published yet.</Typography>
-          )}
-          <Box component="dl" sx={{ mt: 1.5, mb: 0 }}>
-            {[1, 2, 3, 4, 5, 6, 7].filter((d) => byDay.has(d)).map((d) => (
-              <Box key={d} sx={{ display: 'flex', gap: 2, py: 1, borderTop: `1px solid ${tokens.line}` }}>
-                <Box component="dt" sx={{ fontWeight: 700, width: 110 }}>{WEEKDAYS[d]}</Box>
-                <Box component="dd" sx={{ m: 0 }}>
-                  {byDay.get(d)!.map((r, i) => (
-                    <div key={i}>
-                      {r.localStart.slice(0, 5)}-{r.localEnd.slice(0, 5)}, {r.durationMinutes} min
-                      {r.breaks.length > 0 && (
-                        <Typography component="span" variant="body2" color="text.secondary">
-                          {' '}(break {r.breaks.map((b) => `${b.localStart.slice(0, 5)}-${b.localEnd.slice(0, 5)}`).join(', ')})
-                        </Typography>
-                      )}
-                    </div>
+      <PageHeader tight title={isAdmin ? 'Schedules' : 'My schedule'} actions={isAdmin && (
+        <Box sx={{ width: 240 }}>
+          <Pick label="Doctor" value={doctorId} onChange={setChosen} options={(doctors.data ?? []).map((d): [string, string] => [d.id, d.displayName])} />
+        </Box>
+      )} />
+      {isAdmin && <SectionTabs items={SCHEDULE_TABS} />}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 378px' }, gap: { xs: 6, md: 8, lg: 11 }, alignItems: 'start' }}>
+        <Box component="section" aria-live="polite">
+          <Box sx={{ display: { md: 'none' }, mb: 3.5 }}><DateField label="Day" value={day} onPick={pickDay} /></Box>
+          <Typography variant="h2" sx={{ fontSize: 34 }}>{day === todayIst() && 'Today, '}{dayLabel(day)}</Typography>
+          <ErrorNote error={error} onRetry={() => { board.refetch(); roster.refetch(); slots.refetch(); }} />
+          {!items && !error && <Loading label="Loading the day" />}
+          {items && (
+            <>
+              <Typography color="textSecondary" sx={{ mt: 1, mb: 3 }}>{summary}</Typography>
+              {rows.length > 0 && (
+                <Rows label="Appointments">
+                  {rows.map(({ it, w }) => (
+                    <Row key={it.slotId} sx={{ p: 0 }}>
+                      <ButtonBase onClick={() => setPicked(it)} sx={{ width: '100%', minHeight: 64, display: 'flex', gap: 2.5, justifyContent: 'flex-start', textAlign: 'left',
+                        opacity: w.look === 'done' ? 0.7 : 1, '&:hover .t': { textDecoration: 'underline', textUnderlineOffset: 5, textDecorationThickness: 1 },
+                        '&:focus-visible': { outline: `2px solid ${tokens.rose}`, outlineOffset: 3 } }}>
+                        <Box component="span" sx={{ ...display, fontSize: 24, width: 84, flex: 'none' }}>{timeIst(it.startAt)}</Box>
+                        <Box component="span" className="t" sx={{ flex: 1, fontSize: 18 }}>{w.who}</Box>
+                        {w.state !== 'Booked' && <Status word={[w.state, w.tone]} wrap />}
+                      </ButtonBase>
+                    </Row>
                   ))}
-                </Box>
+                </Rows>
+              )}
+              {free.length > 0 && <Typography color="textSecondary" sx={{ mt: 3.5 }}>Still free: {free.map(({ it }) => timeIst(it.startAt)).join(', ')}</Typography>}
+            </>
+          )}
+        </Box>
+        <Box component="aside">
+          <Box sx={{ display: { xs: 'none', md: 'block' }, bgcolor: tokens.paper, borderRadius: '28px', mb: 4 }}><Calendar value={day} onPick={pickDay} /></Box>
+          <Box sx={{ px: { md: 3.5 } }}>
+            <Typography variant="h3" component="h2">Weekly hours</Typography>
+            <ErrorNote error={schedule.error} />
+            {hours?.length === 0 && <Typography color="textSecondary" sx={{ mt: 0.75 }}>No hours published yet.</Typography>}
+            {hours?.map(([days, text]) => <Typography key={days} color="textSecondary" sx={{ mt: 0.75 }}>{days}, {text}.</Typography>)}
+            {nextHours && (
+              <Box sx={{ mt: 1.5 }}>
+                <Typography sx={{ fontWeight: 500 }}>From {shortDay(nextStart)}</Typography>
+                {nextHours.length === 0 && <Typography color="textSecondary">Closed.</Typography>}
+                {nextHours.map(([days, text]) => <Typography key={days} color="textSecondary">{days}, {text}.</Typography>)}
               </Box>
-            ))}
+            )}
+            {schedule.data && <Button variant="text" sx={{ mt: 0.5 }} onClick={() => setEditing(true)}>Edit hours</Button>}
           </Box>
-          {schedule.data && (
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
-              Version {schedule.data.scheduleVersion}. Editing hours arrives in a later release.
-            </Typography>
-          )}
-        </Paper>
-
-        <Paper component="section" sx={{ p: 2.5, flex: '999 1 520px' }} aria-labelledby="times-h">
-          <Typography variant="h2" id="times-h">Generated times</Typography>
-          <Stack direction="row" sx={{ mt: 1.5, gap: 0.75, flexWrap: 'wrap' }}>
-            {days.map((d) => (
-              <Button key={d} size="small" variant={d === day ? 'contained' : 'outlined'} aria-pressed={d === day} onClick={() => setDay(d)}>
-                {shortDay(d)}
-              </Button>
-            ))}
-          </Stack>
-          <Typography variant="h3" sx={{ mt: 2.5 }}>{dayLabel(day)}</Typography>
-          {slots.isLoading && <CircularProgress sx={{ mt: 2 }} aria-label="Loading times" />}
-          {slots.data && slots.data.items.length === 0 && (
-            <Typography color="text.secondary" sx={{ mt: 1 }}>No times on this day.</Typography>
-          )}
-          <Box component="ul" sx={{ listStyle: 'none', p: 0, mt: 1.5, display: 'grid', gap: 1, gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
-            {slots.data?.items.map((s) => {
-              const st = STATUS[s.status] ?? { label: s.status, fg: tokens.done, bg: tokens.done2 };
-              return (
-                <Box component="li" key={s.id} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                  border: `1px solid ${tokens.line}`, borderRadius: 2, px: 1.5, py: 1 }}>
-                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{rangeIst(s.startAt, s.endAt)}</span>
-                  <Chip size="small" label={st.label} sx={{ color: st.fg, bgcolor: st.bg, fontWeight: 700 }} />
-                </Box>
-              );
-            })}
-          </Box>
-        </Paper>
+        </Box>
       </Box>
+
+      {picked && p && (
+        <SidePanel title={p.who} onClose={() => setPicked(null)}>
+          <Facts rows={[
+            ['When', whenIst(picked.startAt)],
+            ['Until', timeIst(picked.endAt)],
+            ['Doctor', doctorName ?? ''],
+            ['Status', <Status key="s" word={[p.state, p.tone]} />],
+            ...(picked.visit?.referenceCode ? [['Reference', picked.visit.referenceCode] as [string, string]] : []),
+            ...(picked.reservation ? [['Held until', timeIst(picked.reservation.expiresAt)] as [string, string]] : []),
+          ]} />
+          {isAdmin && picked.visit && <Button variant="outlined" component={RouterLink} to={`/visits/${picked.visit.id}?date=${day}`}>Open visit</Button>}
+          {isAdmin && picked.vacancy && picked.slotStatus === 'REVIEW' && <Button variant="outlined" component={RouterLink} to="/admin/vacancies">Decide on this time</Button>}
+        </SidePanel>
+      )}
+      {editing && schedule.data && <HoursEditor schedule={schedule.data} onClose={() => setEditing(false)} />}
     </>
   );
 }

@@ -1,56 +1,58 @@
-import { useQuery } from '@tanstack/react-query';
 import { Link as RouterLink, useParams } from 'react-router';
-import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material';
+import { useQuery } from '@tanstack/react-query';
+import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { api } from '../../api/client';
 import type { Proposal } from '../../api/types';
 import { useAction } from '../../api/useAction';
-import { Countdown, ErrorNote, Loading, PageHeader, StatusChip, errorText } from '../../components/ui';
-import { slotLabel } from '../../time/ist';
-import { tokens } from '../../theme';
+import { ErrorNote, Loading, PageHeader, display, errorText, useSecondsLeft } from '../../components/ui';
+import { dayLabel, relativeWhen, timeIst, dayAt } from '../../time/ist';
 
-/** /inbox/proposals/:id (P1): the clinic proposes a replacement time for a visit it had to cancel. */
+/** /inbox/proposals/:id (P1): the clinic suggests a replacement for a visit it could not keep. */
 export function ProposalPage() {
   const { id } = useParams();
   const p = useQuery({ queryKey: ['proposal', id], queryFn: () => api<Proposal>(`/proposals/${id}`) });
   const reply = useAction<{ state: string; appointmentId: string | null; referenceCode: string | null }>({
-    invalidate: [['proposal', id], ['visits']],
+    invalidate: [['proposal', id], ['visits'], ['inbox']],
   });
+  const left = useSecondsLeft(p.data?.expiresAt);
   if (p.isLoading) return <Loading />;
-  if (p.isError || !p.data) return <ErrorNote error={p.error} onRetry={() => p.refetch()} />;
+  if (!p.data) return <ErrorNote error={p.error} onRetry={() => p.refetch()} />;
   const x = p.data;
-  const open = x.state === 'ACTIVE';
+
+  const end = (title: string, text: string) => (
+    <>
+      <PageHeader title={title} intro={text} />
+      <Button variant="contained" component={RouterLink} to="/visits">See my visits</Button>
+    </>
+  );
+  if (reply.data?.appointmentId || (!reply.data && x.state === 'CONSUMED'))
+    return end('Your visit is moved', `${dayAt(x.startAt)} with ${x.doctorName}. Your reference is ${reply.data?.referenceCode ?? x.referenceCode}.`);
+  if (reply.data) return end('Reception will find another time', `We released this time. Reception will contact you about your visit with ${x.doctorName}.`);
+  if (x.state !== 'ACTIVE' || left === 0)
+    return end('This suggestion has ended', `The time is no longer held for you. Reception will contact you about your visit with ${x.doctorName}.`);
+
+  const send = (decision: 'ACCEPT' | 'DECLINE') => reply.mutate({ path: `/proposals/${x.id}/reply`, json: { decision } });
   return (
     <>
-      <PageHeader title="A new time for your visit"
-        intro="The doctor is unavailable at your original time. Reception has reserved this time for you." />
-      <Paper sx={{ p: 3, maxWidth: 760 }}>
-        <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
-          <Box>
-            <Typography variant="body2" color="text.secondary">Proposed time</Typography>
-            <Typography sx={{ fontSize: 26, fontWeight: 800, color: tokens.brand }}>{slotLabel(x.startAt, x.endAt)}</Typography>
-            <Typography color="text.secondary">{x.doctorName} · {x.location}</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-              Instead of {x.referenceCode} on {slotLabel(x.originalStartAt, x.originalStartAt)}
-            </Typography>
-          </Box>
-          {open ? <Countdown until={x.expiresAt} label="Reply within" /> : <StatusChip status={x.state} />}
-        </Stack>
-        {reply.isSuccess && reply.data.appointmentId && (
-          <Alert severity="success" sx={{ mt: 2 }}>
-            Booked ({reply.data.referenceCode}). <RouterLink to={`/visits/${reply.data.appointmentId}`}>See the visit</RouterLink>
-          </Alert>
-        )}
-        {reply.isSuccess && !reply.data.appointmentId && (
-          <Alert severity="info" sx={{ mt: 2 }}>Thanks. Reception will contact you about another time.</Alert>
-        )}
-        {reply.isError && <Alert severity="warning" sx={{ mt: 2 }}>{errorText(reply.error)}</Alert>}
-        <Stack direction="row" sx={{ mt: 3, gap: 1.5 }}>
-          <Button variant="contained" disabled={!open || reply.isPending}
-            onClick={() => reply.mutate({ path: `/proposals/${x.id}/reply`, json: { decision: 'ACCEPT' } })}>Accept this time</Button>
-          <Button variant="outlined" disabled={!open || reply.isPending}
-            onClick={() => reply.mutate({ path: `/proposals/${x.id}/reply`, json: { decision: 'DECLINE' } })}>Not suitable</Button>
-        </Stack>
-      </Paper>
+      <Typography variant="h1">{x.doctorName} is away on {dayLabel(x.originalStartAt)}. Would this time suit you?</Typography>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '32px 96px', mt: 7 }}>
+        <Box sx={{ color: 'text.secondary' }}>
+          <Typography>Your visit was</Typography>
+          <Typography component="p" sx={{ ...display, fontSize: 44, mt: 1, textDecoration: 'line-through', textDecorationThickness: 1 }}>{timeIst(x.originalStartAt)}</Typography>
+          <Typography sx={{ mt: 1 }}>{dayLabel(x.originalStartAt)}</Typography>
+        </Box>
+        <Box>
+          <Typography>We are holding</Typography>
+          <Typography component="p" sx={{ ...display, fontSize: { xs: 88, sm: 112 }, mt: 1 }}>{timeIst(x.startAt)}</Typography>
+          <Typography sx={{ mt: 1, fontSize: 18 }}>{dayLabel(x.startAt)} with {x.doctorName}, {x.location}</Typography>
+        </Box>
+      </Box>
+      {reply.isError && <Alert severity="warning" sx={{ mt: 4 }}>{errorText(reply.error)}</Alert>}
+      <Stack direction="row" sx={{ mt: 6, columnGap: 3, rowGap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+        <Button variant="contained" disabled={reply.isPending} onClick={() => send('ACCEPT')}>Accept this time</Button>
+        <Button variant="outlined" disabled={reply.isPending} onClick={() => send('DECLINE')}>Not suitable</Button>
+        <Typography color="textSecondary">Held for you until {relativeWhen(x.expiresAt).replace(/^on /, '')}</Typography>
+      </Stack>
     </>
   );
 }

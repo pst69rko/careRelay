@@ -90,6 +90,35 @@ public class SlotSearchService {
         return new SearchResult(rows, next, time.serverNow());
     }
 
+    public record DayCount(LocalDate date, int free) {}
+
+    /**
+     * How many bookable times each clinic-local day has, for the calendar on the search page. Days with none are left
+     * out. Same rules as {@link #search}, and like it only a snapshot.
+     */
+    public List<DayCount> days(Actor actor, UUID doctorId, UUID specialtyId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT (s.start_at AT TIME ZONE :zone)::date AS day, count(*)
+                FROM slot s JOIN doctor d ON d.id = s.doctor_id
+                WHERE s.clinic_id = :clinic AND s.status = 'AVAILABLE' AND d.active AND s.start_at > :minStart
+                """);
+        var q = new java.util.LinkedHashMap<String, Object>();
+        q.put("zone", time.zone().getId());
+        q.put("clinic", actor.clinicId());
+        q.put("minStart", Timestamp.from(time.now().plus(props.bookingCutoff())));
+        if (doctorId != null) {
+            sql.append(" AND d.id = :doctor");
+            q.put("doctor", doctorId);
+        }
+        if (specialtyId != null) {
+            sql.append(" AND d.specialty_id = :specialty");
+            q.put("specialty", specialtyId);
+        }
+        sql.append(" GROUP BY day ORDER BY day");
+        return jdbc.sql(sql.toString()).params(q)
+                .query((rs, n) -> new DayCount(rs.getObject(1, LocalDate.class), rs.getInt(2))).list();
+    }
+
     record Cursor(Instant start, UUID id) {
         String encode() {
             String raw = start.toEpochMilli() + "|" + id;

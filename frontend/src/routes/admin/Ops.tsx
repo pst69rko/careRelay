@@ -1,13 +1,29 @@
-import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import { api, ApiError } from '../../api/client';
 import type { DemoClock, Ops as OpsData } from '../../api/types';
 import { useAction } from '../../api/useAction';
-import { ErrorNote, Loading, PageHeader, Stat, StatusChip, humanize } from '../../components/ui';
-import { whenIst } from '../../time/ist';
+import { say } from '../../components/toast';
+import { ConfirmPopup, ErrorNote, Loading, PageHeader, SectionTabs, Status, TableBox, display } from '../../components/ui';
+import { dayLabel, shortWhen, timeIst } from '../../time/ist';
+import { humanize, jobWord } from '../../words';
+import { SETTINGS_TABS } from './ClinicSetup';
 
-/** /admin/ops (F40, F42): worker backlog, failures with manual retry, pause/resume, and the demo clock. */
+const plural = (n: number, one: string, many = one + 's') => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
+
+function summary(o: OpsData): string {
+  const n = (k: string) => o.jobsByStatus[k] ?? 0;
+  return [
+    `Background work sends messages and finds people for freed times. ${plural(n('PENDING'), 'job is', 'jobs are')} waiting, ${n('CLAIMED')} running and ${n('DONE').toLocaleString('en-IN')} done.`,
+    o.oldestOverdueSeconds == null ? 'Nothing is overdue.' : `The oldest is ${plural(o.oldestOverdueSeconds, 'second')} late.`,
+    o.expiredHoldsAwaitingCleanup > 0 && `${plural(o.expiredHoldsAwaitingCleanup, 'ended hold is', 'ended holds are')} waiting to be cleared.`,
+  ].filter(Boolean).join(' ');
+}
+
+/** /admin/ops (F40, F42): is the background work healthy, what failed, and the demo clock and data. */
 export function Ops() {
+  const qc = useQueryClient();
   const ops = useQuery({ queryKey: ['ops'], queryFn: () => api<OpsData>('/admin/ops'), refetchInterval: 5000 });
   const clock = useQuery({
     queryKey: ['demoClock'],
@@ -16,71 +32,102 @@ export function Ops() {
     },
   });
   const act = useAction({ invalidate: [['ops'], ['demoClock']] });
+  // the clock and the reset change what every screen shows, so nothing cached is still right
+  const all = useAction({ onSuccess: () => { qc.invalidateQueries(); } });
+  const [sure, setSure] = useState(false);
   const o = ops.data;
+  const c = clock.data;
+
   return (
     <>
-      <PageHeader title="Operations" intro="Background jobs deliver messages and run recovery. Failed jobs alert staff and can be retried here." />
+      <PageHeader tight title="Settings" />
+      <SectionTabs items={SETTINGS_TABS} />
       {ops.isLoading && <Loading />}
-      <ErrorNote error={ops.error ?? act.error} />
+      <ErrorNote error={ops.error ?? act.error ?? all.error} />
       {o && (
         <>
-          <Stack direction="row" sx={{ gap: 2, flexWrap: 'wrap', mb: 3 }}>
-            {Object.entries(o.jobsByStatus).map(([k, v]) => <Stat key={k} label={`Jobs ${humanize(k)}`} value={v} />)}
-            <Stat label="Oldest overdue" value={o.oldestOverdueSeconds == null ? 'none' : `${o.oldestOverdueSeconds}s`} />
-            <Stat label="Expired holds awaiting cleanup" value={o.expiredHoldsAwaitingCleanup} />
-          </Stack>
-          <Paper sx={{ p: 2.5, mb: 3 }}>
-            <Stack direction="row" sx={{ gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
-              <Typography sx={{ fontWeight: 700 }}>Worker {o.workerPaused ? 'paused' : 'running'}</Typography>
-              <Button variant="outlined" onClick={() => act.mutate({ path: '/admin/ops/worker', json: { paused: !o.workerPaused } })}>
-                {o.workerPaused ? 'Resume' : 'Pause (restart drill)'}
-              </Button>
-              <Typography variant="body2" color="text.secondary">Sandbox email {o.emailEnabled ? 'on (.test addresses only)' : 'off'}</Typography>
-            </Stack>
-          </Paper>
-          {clock.data && (
-            <Paper sx={{ p: 2.5, mb: 3 }}>
-              <Typography variant="h2">Demo clock</Typography>
-              <Typography sx={{ my: 1 }}>Now {whenIst(clock.data.now)} (offset {Math.round(clock.data.offsetSeconds / 60)} min)</Typography>
-              {clock.data.adjustable ? (
-                <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
-                  {[1, 5, 10, 60].map((m) => (
-                    <Button key={m} variant="outlined" onClick={() => act.mutate({ path: '/demo/clock', json: { advanceMinutes: m } })}>+{m} min</Button>
-                  ))}
-                  <Button onClick={() => act.mutate({ path: '/demo/clock', json: { reset: true } })}>Back to real time</Button>
-                  <Button color="error" onClick={() => act.mutate({ path: '/demo/reset' })}>Reset demo data</Button>
-                </Stack>
-              ) : <Alert severity="info">Clock controls are off in this profile.</Alert>}
-            </Paper>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: '20px 48px', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+            <Box>
+              <Typography variant="h2" sx={{ fontSize: 36 }}>{o.workerPaused ? 'Paused' : o.failed.length ? 'Running, with something to fix' : 'Everything is running'}</Typography>
+              <Typography color="textSecondary" sx={{ mt: 1.5, maxWidth: '62ch', fontSize: 17 }}>{summary(o)}</Typography>
+            </Box>
+            <Button variant="outlined" disabled={act.isPending} onClick={() => act.mutate({ path: '/admin/ops/worker', json: { paused: !o.workerPaused } })}>
+              {o.workerPaused ? 'Resume' : 'Pause background work'}</Button>
+          </Box>
+          <Section title="Needs attention">
+            {o.failed.length === 0 ? <Typography color="textSecondary">Every job has gone through.</Typography> : (
+              <TableBox>
+                <Table>
+                  <TableHead><TableRow>{['Job', 'Tries', 'What went wrong', 'Since'].map((h) => <TableCell key={h}>{h}</TableCell>)}<TableCell><span /></TableCell></TableRow></TableHead>
+                  <TableBody>
+                    {o.failed.map((j) => (
+                      <TableRow key={j.id}>
+                        <TableCell component="th" scope="row" sx={{ fontWeight: 500 }}>{humanize(j.eventType)}</TableCell>
+                        <TableCell>{j.attempts}</TableCell>
+                        <TableCell sx={{ maxWidth: 320, overflowWrap: 'anywhere' }}>{j.lastError}</TableCell>
+                        <TableCell>{shortWhen(j.createdAt)}</TableCell>
+                        <TableCell><Button variant="outlined" size="small" disabled={act.isPending}
+                          onClick={() => act.mutate({ path: `/admin/jobs/${j.id}/retry` }, { onSuccess: () => say('Trying again.') })}>Try again</Button></TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableBox>
+            )}
+          </Section>
+          <Section title="Latest jobs">
+            {o.recent.length === 0 ? <Typography color="textSecondary">No jobs yet.</Typography> : (
+              <TableBox minWidth={620}>
+                <Table>
+                  <TableHead><TableRow>{['Job', 'State', 'Tries', 'When'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+                  <TableBody>
+                    {o.recent.slice(0, 10).map((j) => (
+                      <TableRow key={j.id}>
+                        <TableCell component="th" scope="row" sx={{ fontWeight: 500 }}>{humanize(j.eventType)}</TableCell>
+                        <TableCell><Status word={jobWord(j.status)} /></TableCell><TableCell>{j.attempts}</TableCell><TableCell>{shortWhen(j.nextAttemptAt)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableBox>
+            )}
+          </Section>
+          {c && (
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '1fr 1fr' }, gap: '56px 72px', mt: 9 }}>
+              <Box component="section">
+                <Typography variant="h2">Demo clock</Typography>
+                <Typography component="p" sx={{ ...display, fontSize: 72, mt: 2 }}>{timeIst(c.now)}</Typography>
+                <Typography color="textSecondary" sx={{ mt: 1, mb: 2.5 }}>{dayLabel(c.now)}{c.offsetSeconds !== 0 && ', moved from real time'}</Typography>
+                {c.adjustable ? <>
+                  <Stack direction="row" sx={{ gap: 1.5, flexWrap: 'wrap' }}>
+                    {[1, 5, 10, 60].map((m) => (
+                      <Button key={m} variant="outlined" size="small" disabled={all.isPending} onClick={() => all.mutate({ path: '/demo/clock', json: { advanceMinutes: m } })}>{m === 60 ? '+1 hour' : `+${m} min`}</Button>
+                    ))}
+                  </Stack>
+                  <Button variant="text" sx={{ mt: 1 }} onClick={() => all.mutate({ path: '/demo/clock', json: { reset: true } })}>Back to real time</Button>
+                </> : <Typography color="textSecondary">The clock cannot be moved here.</Typography>}
+              </Box>
+              <Box component="section">
+                <Typography variant="h2">Demo data</Typography>
+                <Typography color="textSecondary" sx={{ my: 2 }}>
+                  Put every patient, visit and list back to the starting point. Test email is {o.emailEnabled ? 'on, and only sends to .test addresses' : 'off; when on, it only sends to .test addresses'}.
+                </Typography>
+                {c.adjustable && <Button variant="text" color="error" onClick={() => setSure(true)}>Reset demo data</Button>}
+              </Box>
+            </Box>
           )}
-          <Typography variant="h2" sx={{ mb: 1 }}>Failed jobs</Typography>
-          <JobTable jobs={o.failed} onRetry={(id) => act.mutate({ path: `/admin/jobs/${id}/retry` })} />
-          <Typography variant="h2" sx={{ mt: 3, mb: 1 }}>Recent jobs</Typography>
-          <JobTable jobs={o.recent} />
         </>
+      )}
+      {sure && (
+        <ConfirmPopup title="Reset demo data?" confirmLabel="Reset demo data" keepLabel="Keep it" busy={all.isPending} onClose={() => setSure(false)}
+          onConfirm={() => all.mutate({ path: '/demo/reset' }, { onSuccess: () => { setSure(false); say('Demo data is back to the start.'); }, onError: () => setSure(false) })}>
+          <Typography color="textSecondary">Everything added since the start is removed. This cannot be undone.</Typography>
+        </ConfirmPopup>
       )}
     </>
   );
 }
 
-function JobTable({ jobs, onRetry }: { jobs: OpsData['recent']; onRetry?: (id: string) => void }) {
-  return (
-    <Paper>
-      <Table size="small">
-        <TableHead><TableRow><TableCell>Type</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell>
-          <TableCell>Next attempt</TableCell><TableCell>Error</TableCell>{onRetry && <TableCell />}</TableRow></TableHead>
-        <TableBody>
-          {jobs.length === 0 && <TableRow><TableCell colSpan={6}>None.</TableCell></TableRow>}
-          {jobs.map((j) => (
-            <TableRow key={j.id}>
-              <TableCell>{humanize(j.eventType)}</TableCell><TableCell><StatusChip status={j.status} /></TableCell>
-              <TableCell>{j.attempts}</TableCell><TableCell>{whenIst(j.nextAttemptAt)}</TableCell>
-              <TableCell sx={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis' }}>{j.lastError}</TableCell>
-              {onRetry && <TableCell><Button size="small" onClick={() => onRetry(j.id)}>Retry</Button></TableCell>}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Paper>
-  );
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return <Box component="section" sx={{ mt: 8 }}><Typography variant="h2" sx={{ mb: 3 }}>{title}</Typography>{children}</Box>;
 }

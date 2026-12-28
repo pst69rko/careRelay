@@ -33,7 +33,7 @@ describe('Offer page', () => {
   it('counts down by server time, not the device clock, and keeps the current visit visible', async () => {
     server.use(http.get('/api/v1/offers/o1', () => HttpResponse.json(offer('PENDING'))));
     renderAt('/inbox/offers/o1');
-    expect(await screen.findByRole('heading', { name: 'An earlier time is available' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Dr Rao can see you today at 11:30' })).toBeInTheDocument();
     const timer = screen.getByRole('timer');
     expect(timer).toHaveTextContent(/(10:00|9:5\d)/); // ten minutes left on the server's clock
     expect(screen.getByText(/CR-7K2M-QX/)).toBeInTheDocument();
@@ -49,7 +49,7 @@ describe('Offer page', () => {
       }),
     );
     renderAt('/inbox/offers/o1');
-    await userEvent.click(await screen.findByRole('button', { name: 'Yes, book it' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, take 11:30' }));
     expect(await screen.findByText(/CR-ABCD-EF/)).toBeInTheDocument();
     expect(key).toBeTruthy();
   });
@@ -57,8 +57,9 @@ describe('Offer page', () => {
   it('an ended offer cannot be answered and says the appointment is unchanged', async () => {
     server.use(http.get('/api/v1/offers/o1', () => HttpResponse.json(offer('EXPIRED'))));
     renderAt('/inbox/offers/o1');
-    expect(await screen.findByText(/This offer has ended. Your current appointment is unchanged./)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Yes, book it' })).toBeDisabled();
+    expect(await screen.findByRole('heading', { name: 'This offer has ended' })).toBeInTheDocument();
+    expect(screen.getByText('Your visit on Thursday 24 June at 12:00 has not changed.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Yes, take 11:30' })).not.toBeInTheDocument();
   });
 
   it('a late reply refused by the server is shown, not hidden', async () => {
@@ -68,7 +69,7 @@ describe('Offer page', () => {
         { code: 'OFFER_EXPIRED', message: 'This offer has ended. Your current appointment is unchanged.' }, { status: 409 })),
     );
     renderAt('/inbox/offers/o1');
-    await userEvent.click(await screen.findByRole('button', { name: 'Yes, book it' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, take 11:30' }));
     expect(await screen.findAllByText(/This offer has ended/)).not.toHaveLength(0);
   });
 });

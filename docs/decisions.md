@@ -85,3 +85,12 @@ The five open guesses are built with their proposed defaults and are plain setti
 - W4-2: Sandbox email (F47) is off by default (`carerelay.features.email`); when on, it only ever sends to `<login>@sandbox.carerelay.test` addresses.
 - W4-3: Demo profile: `GET/POST /demo/clock` (advance, set, reset) and `POST /demo/reset` exist only when `carerelay.demo.enabled=true`; reset is refused for a non-demo clinic.
 - W4-4: Policy simulation keeps every run with its parameters and seeds in the `experiment` table (V4 migration), so a result can be reproduced.
+
+## Interface redesign (December 2026)
+
+- UI-1: Colours, type and shapes live in `frontend/src/theme.ts`. Rosewood means a deadline or an action that cannot be undone, and nothing else.
+- UI-2: A schedule page shows one day, with a calendar beside it (a pop-up field on phones). Every other date is chosen from a pop-up calendar. Grids of several days were removed as clutter.
+- UI-3: Reception's eleven menu entries became five, with tabs inside. All page addresses are unchanged, so old links and inbox messages still work.
+- UI-4: Wording for every status and reason is in `frontend/src/words.ts`; raw enum names never reach the screen.
+- UI-5: The weekly hours editor uses the existing `PUT /doctors/{id}/schedule` and its preview, with If-Match. New hours start tomorrow or later unless the user picks today. The current rules are ended the day before, and saved holidays are sent back unchanged because the `PUT` replaces the whole set (W1-3).
+- UI-6: `GET /slots/days` (patient and reception) counts free times per clinic-local day, under the same rules as `GET /slots`. The search calendar uses it to show which days have times. It is the only API addition.

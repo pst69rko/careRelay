@@ -23,13 +23,16 @@ Everything in the build spec's P0 (BR01-BR09) and P1 (BR10), end to end in the A
   replacement proposals (accept or decline).
 
 **Doctors**
-- Today's list (start and complete visits), weekly schedule, and Block time with an impact preview.
+- Today's list (start and complete visits), a schedule that shows one day beside a calendar, and time off with a
+  preview of the visits it affects.
+- Weekly hours: switch days on or off, set periods, breaks and visit length, and choose the first day. The effect on
+  published times is shown while editing, and hours that would drop a booked time cannot be published.
 
-**Reception (admin)**
-- Front desk board: every time of the day by doctor, coloured by state; check in, undo, no-show, left unseen;
+**Reception (admin)**: five menu entries (Front desk, To do, Schedules, Reports, Settings).
+- Front desk: the day as a time line, one row per doctor, coloured by state; check in, undo, no-show, left unseen;
   book for a patient (both identities recorded).
 - Calls: phone offers with their deadline and call outcomes; late-cancel alerts; overdue reviews.
-- Openings: the review queue for times freed by a move (30 minutes, then auto-published) and the recovery state of
+- Freed times: the review queue for times freed by a move (30 minutes, then auto-published) and the recovery state of
   every opening.
 - Disruption cases after a doctor absence: rebook (keeps the visit's history), send replacement proposals in bulk,
   or cancel with a recorded follow-up. Lifting an absence is refused while cases are open.
@@ -44,13 +47,17 @@ Everything in the build spec's P0 (BR01-BR09) and P1 (BR10), end to end in the A
   constraints back every invariant. Idempotency keys make retries safe. Live updates over Server-Sent Events.
 - The five open guesses (A-01 to A-05) are plain settings in `application.yml`, so changing one is a config change.
 
-| Hold a time | Exclusive offer | Front desk |
+| Find a time | Hold a time | Exclusive offer |
 |---|---|---|
-| ![Hold](docs/screenshots/03-hold.png) | ![Offer](docs/screenshots/08-offer.png) | ![Board](docs/screenshots/12-board.png) |
+| ![Find](docs/screenshots/02-find.png) | ![Hold](docs/screenshots/03-hold.png) | ![Offer](docs/screenshots/08-offer.png) |
 
-| Block time preview | Policy simulation | Staff booking |
+| Front desk | Schedule | Weekly hours |
 |---|---|---|
-| ![Block time](docs/screenshots/11-doctor-block-preview.png) | ![Simulation](docs/screenshots/22-experiments.png) | ![Staff booking](docs/screenshots/24-staff-booked.png) |
+| ![Board](docs/screenshots/12-board.png) | ![Schedule](docs/screenshots/09-schedule.png) | ![Weekly hours](docs/screenshots/10-weekly-hours.png) |
+
+| Time off preview | Policy simulation | Staff booking |
+|---|---|---|
+| ![Time off](docs/screenshots/11-doctor-block-preview.png) | ![Simulation](docs/screenshots/22-experiments.png) | ![Staff booking](docs/screenshots/24-staff-booked.png) |
 
 ## Versions
 
@@ -60,7 +67,7 @@ Everything in the build spec's P0 (BR01-BR09) and P1 (BR10), end to end in the A
 | Spring Boot | 4.1.3 (Spring Security 7 OAuth2 resource server, Spring Modulith 2.1, Flyway, springdoc 3.3) |
 | PostgreSQL | 17 (Docker image `postgres:17-alpine`) |
 | Node | 22 (see `frontend/.nvmrc`) |
-| Frontend | React 19, TypeScript 7, Vite 8, MUI 9, TanStack Query 5, React Router 8, Zod 4 |
+| Frontend | React 19, TypeScript 7, Vite 8, MUI 9 (own theme, Marcellus and Hanken Grotesk), TanStack Query 5, React Router 8, Zod 4 |
 | Tests | JUnit 5, Testcontainers 2, ArchUnit, Vitest 5, Testing Library, MSW |
 
 ## Run it locally on Windows
@@ -157,12 +164,12 @@ npm test
 | `T09WalkInAndLiveTest` | A walk-in stays queued while someone holds the last slot; the live stream opens and the board re-read is authoritative. |
 | `RecoveryEngineTest` | Pure unit tests of the deadline rule, all eleven eligibility checks and ranking (spec tables D, F, R). |
 | `PolicySimulatorTest` | Same seed, same result; waiting-list policies recover more than public release only. |
-| `T02ScheduleAndSearchTest` | The spec's 3-hour example gives five slots, and publishing twice still gives five. Changing to 60-minute visits over a booked 09:30 is refused and the booking stays. Stale versions get 412. Search respects IST day boundaries, the 20-minute cutoff, booked times and paging. |
+| `T02ScheduleAndSearchTest` | The spec's 3-hour example gives five slots, and publishing twice still gives five. Changing to 60-minute visits over a booked 09:30 is refused and the booking stays. Stale versions get 412. Search respects IST day boundaries, the 20-minute cutoff, booked times and paging. The free count per day follows clinic-local days. |
 | `SlotGeneratorTest` | Splitting, dropped partial intervals, breaks, closures, effective dates, rule validation, idempotence. |
 | `TokenLifecycleTest` | Token claims and 15-minute expiry, refresh rotation, reuse detection revoking the session, the two-tab race, logout, CSRF on refresh, disabled accounts, and the public JWK set. |
 | `ArchitectureTest` | Module boundaries (ArchUnit): only booking writes visits, the engine is pure, no `Instant.now()` in business code. |
 | `ModularityTest` | Spring Modulith: no cycles or internal access between modules; writes module diagrams to `target/spring-modulith-docs`. |
-| Frontend (Vitest) | IST formatting and grouping; Find screen; offer page countdown from server time, accept with an Idempotency-Key, ended and refused offers; `useAction` reuses its key on retry. |
+| Frontend (Vitest) | IST formatting and grouping; Find screen; offer page countdown from server time, accept with an Idempotency-Key, ended and refused offers; the calendar; one day per schedule page; weekly hours rules; `useAction` reuses its key on retry. |
 
 ## Run everything in Docker (optional)
 
