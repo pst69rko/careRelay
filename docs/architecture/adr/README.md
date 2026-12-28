@@ -20,3 +20,4 @@ An ADR records one significant decision: the context, the options considered, wh
 | [0014](0014-longer-visits-by-joining-times.md) | A longer visit joins neighbouring times | Accepted |
 | [0015](0015-administrator-chooses-who-is-asked.md) | The administrator chooses who is asked about a cancelled time | Accepted |
 | [0016](0016-reports-in-the-database.md) | Visit reports are stored in PostgreSQL | Accepted |
+| [0017](0017-rules-kept-by-the-database.md) | Rules kept by the database: same clinic, one place per list and day, nothing deleted | Accepted (extends 0010) |

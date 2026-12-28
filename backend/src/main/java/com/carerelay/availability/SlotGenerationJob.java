@@ -34,8 +34,14 @@ public class SlotGenerationJob {
     }
 
     public int runAll() {
+        return run(null);
+    }
+
+    /** One clinic, or every clinic when {@code clinicId} is null. A signed-in user may only fill their own (ADR 0010). */
+    public int run(UUID clinicId) {
         record Doc(UUID clinicId, UUID id) {}
-        List<Doc> doctors = jdbc.sql("SELECT clinic_id, id FROM doctor WHERE active ORDER BY clinic_id, id")
+        List<Doc> doctors = jdbc.sql("SELECT clinic_id, id FROM doctor WHERE active "
+                        + "AND (CAST(:clinic AS uuid) IS NULL OR clinic_id = :clinic) ORDER BY clinic_id, id").param("clinic", clinicId)
                 .query((rs, n) -> new Doc(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class))).list();
         int added = 0;
         for (Doc d : doctors) {

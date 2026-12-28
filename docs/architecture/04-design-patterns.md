@@ -80,7 +80,7 @@ Meta may deliver one webhook several times. `InboundProcessor` first inserts the
 Each address has a bucket that refills steadily. A short burst is fine, a flood gets 429 with `Retry-After`. The buckets live in memory, which fits one instance; several would need a shared store.
 
 ## Ledger
-`bill_payment` rows are only added. Paid, part paid and due are always computed from them, so there is no stored balance that could be wrong. Money is `numeric` and `BigDecimal`, never a float.
+`bill_payment` rows are only added; a trigger refuses changing or deleting them, and refuses a payment above what is due ([ADR 0017](adr/0017-rules-kept-by-the-database.md)). Paid, part paid and due are always computed from them, so there is no stored balance that could be wrong. Money is `numeric` and `BigDecimal`, never a float.
 
 ## Observer / domain events
 Booking publishes records such as `VisitCancelled`, `VisitBooked`, `VisitMoved`, `ReservationClosed`. Recovery (`RecoveryListeners`) and disruption (`CaseService`) listen with plain `@EventListener`, which runs **synchronously inside the publisher's transaction**: the vacancy row and the outbox job commit together with the cancellation, or not at all. Booking never imports waitlist or disruption. Slow or failure-prone work (sending messages, choosing the next candidate) is not done in the listener; the listener only writes an outbox job. See [ADR 0008](adr/0008-synchronous-domain-events-plus-outbox.md).

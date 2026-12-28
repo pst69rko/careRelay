@@ -197,6 +197,7 @@ npm test
 | `T12PatientsAndBillsTest` | History, reasons and bills; payments never exceed the total; one clinic can never read another's patients, even with an unfiltered query. |
 | `T13SearchTest` | Search by specialty, clinic and doctor, with synonyms and typing errors; suspended clinics are not shown. |
 | `T14PatientAppOffTest` | With the switch off, patients cannot register or sign in; the clinic's work and public search go on. |
+| `T18DatabaseGuardsTest` | One person is a patient at two clinics; a visit cannot point at another clinic's patient; nobody is on a doctor's list twice for a day; audit history, bills and payments cannot be changed or deleted; every table is behind the lock between clinics. |
 | `PatientAppSwitchTest` | A patient's token from before the switch-off is refused; a staff token is not. |
 | `CloudApiGatewayTest` | The real WhatsApp adapter against a local stand-in server: request format, refusal, retry and circuit breaker. |
 | `RecoveryEngineTest` | Pure unit tests of the deadline rule, all eleven eligibility checks and ranking (spec tables D, F, R). |

@@ -72,9 +72,8 @@ class T12PatientsAndBillsTest extends ClinicFirstTest {
         }
         assertThat(body(getJson(desk, url.substring(0, url.lastIndexOf('/')) + "?patientId=" + asha))).contains("\"PAID\"");
 
-        assertThat(body(postJson(desk, url + "/cancel", key(), "{\"reason\":\"Wrong visit\"}"))).contains("CANCELLED");
-        assertThat(ClinicRead.<String>at(postJson(desk, url + "/payments", key(), pay), "$.code")).isEqualTo("BILL_CLOSED");
-        assertThat(body(postJson(desk, "/api/v1/admin/bills", key(), bill.formatted(visit)))).contains("B-0002");
+        assertThat(status(postJson(desk, url + "/cancel", key(), "{\"reason\":\"Wrong visit\"}"))).as("no such option").isEqualTo(404);
+        assertThat(body(getJson(desk, url.substring(0, url.lastIndexOf('/')) + "?patientId=" + asha))).contains("\"PAID\"");
     }
 
     /** ADR 0010: even a query without any clinic filter returns only the signed-in clinic's rows. */

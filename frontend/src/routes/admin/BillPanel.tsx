@@ -7,7 +7,7 @@ import { Pick, Row, Rows, SidePanel, Status, display, errorText } from '../../co
 import { shortWhen } from '../../time/ist';
 import { PAY_METHODS, billWord, labelOf, rupees } from '../../words';
 
-/** A visit's bill: make it, take payments, or cancel it with a reason. Records only; no money moves here. */
+/** A visit's bill: make it and take payments. A saved bill cannot be cancelled. Records only; no money moves here. */
 export function BillPanel({ visit, bill, onClose }: { visit: Visit; bill?: Bill; onClose: () => void }) {
   return (
     <SidePanel title={bill ? `Bill ${bill.number}` : 'New bill'} onClose={onClose} width={560}>
@@ -60,10 +60,7 @@ function Total({ label, amount }: { label: string; amount: number }) {
 function Existing({ bill: b, onClose }: { bill: Bill; onClose: () => void }) {
   const [amount, setAmount] = useState(String(b.due));
   const [method, setMethod] = useState('UPI');
-  const [cancelling, setCancelling] = useState(false);
-  const [reason, setReason] = useState('');
   const pay = useAction<Bill>({ invalidate: [['bills']], onSuccess: (x) => { say(x.due > 0 ? `Payment saved. ${rupees(x.due)} left to pay.` : 'Paid in full.'); onClose(); } });
-  const cancel = useAction({ invalidate: [['bills']], onSuccess: () => { say('Bill cancelled.'); onClose(); } });
   return (
     <Box sx={{ mt: 4 }}>
       <Status word={billWord(b.status)} />
@@ -83,31 +80,17 @@ function Existing({ bill: b, onClose }: { bill: Bill; onClose: () => void }) {
         </Stack>
       ))}
 
-      {cancelling ? (
-        <Stack component="form" sx={{ gap: 3, mt: 5 }} onSubmit={(e) => { e.preventDefault(); cancel.mutate({ path: `/admin/bills/${b.id}/cancel`, json: { reason } }); }}>
-          <Typography variant="h3">Cancel this bill?</Typography>
-          {b.paid > 0 && <Typography color="textSecondary">{rupees(b.paid)} was already paid. Return it to the patient yourself; the record of the payment stays.</Typography>}
-          <TextField label="Why" required autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />
-          {cancel.isError && <Alert severity="error">{errorText(cancel.error)}</Alert>}
-          <Stack direction="row" sx={{ gap: 1.5, flexWrap: 'wrap' }}>
-            <Button type="submit" variant="contained" color="error" disabled={cancel.isPending}>Cancel the bill</Button>
-            <Button variant="outlined" onClick={() => setCancelling(false)}>Keep it</Button>
-          </Stack>
+      {b.due > 0 && (
+        <Stack component="form" sx={{ gap: 3, mt: 5 }} onSubmit={(e) => { e.preventDefault(); pay.mutate({ path: `/admin/bills/${b.id}/payments`, json: { amount: Number(amount), method } }); }}>
+          <Typography variant="h3">{rupees(b.due)} to pay</Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 3 }}>
+            <TextField label="Amount received, ₹" required type="number" value={amount} onChange={(e) => setAmount(e.target.value)} slotProps={{ htmlInput: { min: 0.01, max: b.due, step: '0.01' } }} />
+            <Pick label="Paid by" value={method} onChange={setMethod} options={PAY_METHODS} />
+          </Box>
+          {pay.isError && <Alert severity="error">{errorText(pay.error)}</Alert>}
+          <Button type="submit" variant="contained" disabled={pay.isPending}>Record payment</Button>
         </Stack>
-      ) : <>
-        {b.due > 0 && (
-          <Stack component="form" sx={{ gap: 3, mt: 5 }} onSubmit={(e) => { e.preventDefault(); pay.mutate({ path: `/admin/bills/${b.id}/payments`, json: { amount: Number(amount), method } }); }}>
-            <Typography variant="h3">{rupees(b.due)} to pay</Typography>
-            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 3 }}>
-              <TextField label="Amount received, ₹" required type="number" value={amount} onChange={(e) => setAmount(e.target.value)} slotProps={{ htmlInput: { min: 0.01, max: b.due, step: '0.01' } }} />
-              <Pick label="Paid by" value={method} onChange={setMethod} options={PAY_METHODS} />
-            </Box>
-            {pay.isError && <Alert severity="error">{errorText(pay.error)}</Alert>}
-            <Button type="submit" variant="contained" disabled={pay.isPending}>Record payment</Button>
-          </Stack>
-        )}
-        <Button variant="text" color="error" sx={{ mt: 3 }} onClick={() => setCancelling(true)}>Cancel this bill</Button>
-      </>}
+      )}
     </Box>
   );
 }
