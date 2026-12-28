@@ -107,8 +107,8 @@ public class BoardQueryService {
         Instant overdueBefore = now.minus(props.overdueVisitAfterEnd());
         return jdbc.sql("""
                 SELECT s.id, s.start_at, s.end_at, s.status,
-                  a.id, p.alias, a.patient_id, a.status, a.version, a.reference_code, a.booking_channel,
-                  r.id, r.kind, rp.alias, r.expires_at, o.id, o.channel,
+                  a.id, p.display_name, a.patient_id, a.status, a.version, a.reference_code, a.booking_channel,
+                  r.id, r.kind, rp.display_name, r.expires_at, o.id, o.channel,
                   v.id, v.status, v.cause, v.review_due_at
                 FROM slot s
                 LEFT JOIN LATERAL (

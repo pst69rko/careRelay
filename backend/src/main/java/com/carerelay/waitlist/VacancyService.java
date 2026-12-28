@@ -76,7 +76,7 @@ public class VacancyService {
                 : " AND v.status = :status";
         var stmt = jdbc.sql("""
                 SELECT v.id, v.status, v.cause, v.slot_id, s.start_at, s.end_at, d.id, d.display_name, v.opened_at,
-                  v.review_due_at, v.released_at, v.filled_channel, sp.alias, op.alias, o.expires_at,
+                  v.review_due_at, v.released_at, v.filled_channel, sp.display_name, op.display_name, o.expires_at,
                   (SELECT count(*) FROM offer x WHERE x.vacancy_id = v.id), v.version
                 FROM vacancy v JOIN slot s ON s.id = v.slot_id JOIN doctor d ON d.id = s.doctor_id
                 LEFT JOIN appointment sa ON sa.id = v.source_visit_id LEFT JOIN patient sp ON sp.id = sa.patient_id

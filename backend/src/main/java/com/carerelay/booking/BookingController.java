@@ -6,6 +6,7 @@ import com.carerelay.common.security.CurrentActor;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -66,12 +67,17 @@ public class BookingController {
         });
     }
 
+    /** Why the patient comes; optional so that an older client keeps working. */
+    public record ConfirmBody(@Size(max = 200) String purpose) {}
+
     @PostMapping("/holds/{id}/confirm")
     @PreAuthorize("hasAnyRole('PATIENT','ADMIN')")
-    public ResponseEntity<Object> confirm(@PathVariable UUID id, @RequestHeader("Idempotency-Key") String key) {
+    public ResponseEntity<Object> confirm(@PathVariable UUID id, @RequestHeader("Idempotency-Key") String key,
+                                          @Valid @RequestBody(required = false) ConfirmBody body) {
         Actor actor = CurrentActor.require();
-        return idempotency.execute(actor, "POST /holds/confirm", key, id, null,
-                () -> ResponseEntity.status(HttpStatus.CREATED).body(booking.confirm(actor, id)));
+        String purpose = body == null ? null : body.purpose();
+        return idempotency.execute(actor, "POST /holds/confirm", key, id, body,
+                () -> ResponseEntity.status(HttpStatus.CREATED).body(booking.confirm(actor, id, purpose)));
     }
 
     public record CancelBody(@NotBlank String reasonCode, Integer version) {}

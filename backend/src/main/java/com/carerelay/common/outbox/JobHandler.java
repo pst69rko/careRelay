@@ -1,5 +1,7 @@
 package com.carerelay.common.outbox;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -15,6 +17,11 @@ public interface JobHandler {
 
     /** Do the work. Return {@link Outcome#SKIPPED} when the work is no longer relevant (relevance recheck). */
     Outcome handle(OutboxJob job);
+
+    /** Waiting times before each retry. A handler that calls a remote service may ask for more patience. */
+    default List<Duration> retries(OutboxJob job, List<Duration> standard) {
+        return standard;
+    }
 
     /** Called once, in its own transaction, when every retry has failed. */
     default void onExhausted(OutboxJob job) {}

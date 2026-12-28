@@ -41,11 +41,15 @@ public final class RecoveryEngine {
      * reply minutes left: skip (exactly the minimum still gets an offer, A-05).
      */
     public Deadline offerDeadline(Instant now, Instant slotStart, int noticeMinutes) {
+        return offerDeadline(now, slotStart, noticeMinutes, Model.Channel.INBOX);
+    }
+
+    public Deadline offerDeadline(Instant now, Instant slotStart, int noticeMinutes, Model.Channel channel) {
         if (!now.isBefore(slotStart.minus(policy.bookingCutoff()))) return new Deadline.CutoffPassed();
         Duration lead = Duration.ofMinutes(noticeMinutes);
         if (lead.compareTo(policy.bookingCutoff()) < 0) lead = policy.bookingCutoff();
         Instant latestReply = slotStart.minus(lead);
-        Instant byWindow = now.plus(policy.offerWindow());
+        Instant byWindow = now.plus(policy.windowFor(channel));
         Instant expiry = byWindow.isBefore(latestReply) ? byWindow : latestReply;
         Duration remaining = Duration.between(now, expiry);
         if (remaining.compareTo(policy.minReplyTime()) < 0) return new Deadline.Skip(remaining);
@@ -86,8 +90,18 @@ public final class RecoveryEngine {
         if (recoveryCutoffPassed(now, vacancy.start())) return new NextStep.AwaitStartThenUnfilled();
         List<WaitEntry> skipped = new ArrayList<>();
         for (WaitEntry e : rankedEligible) {
-            switch (offerDeadline(now, vacancy.start(), e.noticeMinutes())) {
+            switch (offerDeadline(now, vacancy.start(), e.noticeMinutes(), e.channel())) {
                 case Deadline.OfferUntil(Instant expiresAt) -> {
+                    Optional<Instant> quietEnds = e.channel() == Model.Channel.WHATSAPP
+                            ? policy.quiet().endAfter(now, policy.zone()) : Optional.empty();
+                    if (quietEnds.isPresent()) {
+                        Instant morning = quietEnds.get();
+                        // worth waiting for only if this patient still has time to answer then
+                        if (offerDeadline(morning, vacancy.start(), e.noticeMinutes(), e.channel())
+                                instanceof Deadline.OfferUntil) return new NextStep.WaitUntil(morning);
+                        skipped.add(e);
+                        continue;
+                    }
                     return new NextStep.MakeOffer(e, expiresAt, e.channel(), List.copyOf(skipped));
                 }
                 case Deadline.Skip s -> skipped.add(e);

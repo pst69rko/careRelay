@@ -42,7 +42,8 @@ class NotificationHandler implements JobHandler {
             if (!"ACTIVE".equals(state)) return Outcome.SKIPPED;
         }
         var message = new DeliveryChannel.Message(job.clinicId(), job.uuid("recipientId"), job.dedupeKey(),
-                job.eventType(), job.text("title"), job.text("body"), job.text("link"));
+                job.eventType(), job.text("title"), job.text("body"), job.text("link"),
+                job.aggregateId());
         for (DeliveryChannel c : channels) {
             if (c.enabled()) c.deliver(message);
         }

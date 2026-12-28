@@ -47,6 +47,12 @@ class AuthSessions implements SessionRevocationCheck {
                 .params(sessionId, Timestamp.from(time.now())).query(Long.class).single() > 0;
     }
 
+    @CacheEvict(cacheNames = CacheConfig.ACTIVE_SESSIONS, allEntries = true)
+    public void revokeClinic(UUID clinicId) {
+        jdbc.sql("UPDATE auth_session SET revoked_at = ?, revoke_reason = 'ADMIN' WHERE clinic_id = ? AND revoked_at IS NULL")
+                .params(Timestamp.from(time.now()), clinicId).update();
+    }
+
     @CacheEvict(cacheNames = CacheConfig.ACTIVE_SESSIONS, key = "#sessionId") // key = the id only, not (id, reason)
     public void revoke(UUID sessionId, String reason) {
         jdbc.sql("UPDATE auth_session SET revoked_at = ?, revoke_reason = ? WHERE id = ? AND revoked_at IS NULL")

@@ -1,7 +1,7 @@
 package com.carerelay.waitlist;
 
-import com.carerelay.booking.BookingService;
 import com.carerelay.common.inbox.InboxWriter;
+import com.carerelay.common.messaging.PatientMessenger;
 import com.carerelay.common.outbox.JobHandler;
 import com.carerelay.common.outbox.OutboxJob;
 import com.carerelay.common.time.ClinicTime;
@@ -38,7 +38,7 @@ class RecoveryJobs {
     }
 
     /**
-     * OFFER_CREATED: deliver an offer through its channel (Adapter: inbox item or staff call task). Relevance
+     * OFFER_CREATED: deliver an offer through its channel (Adapter: WhatsApp, inbox item or staff call task). Relevance
      * recheck: a stale invitation (offer no longer PENDING, or already past its deadline) is never delivered (T08).
      */
     @Component
@@ -47,15 +47,17 @@ class RecoveryJobs {
         private final JdbcClient jdbc;
         private final InboxWriter inbox;
         private final ClinicTime time;
-        private final BookingService booking;
+        private final OfferService offers;
+        private final PatientMessenger messenger;
 
         OfferDeliveryHandler(WaitlistStore store, JdbcClient jdbc, InboxWriter inbox, ClinicTime time,
-                             BookingService booking) {
+                             OfferService offers, PatientMessenger messenger) {
             this.store = store;
             this.jdbc = jdbc;
             this.inbox = inbox;
             this.time = time;
-            this.booking = booking;
+            this.offers = offers;
+            this.messenger = messenger;
         }
 
         @Override
@@ -80,6 +82,13 @@ class RecoveryJobs {
                         VALUES (?, 'OFFER_CALL', ?, ?, ?) ON CONFLICT (offer_id) DO NOTHING""")
                         .params(o.clinicId(), o.id(), o.patientId(), Timestamp.from(o.expiresAt())).update();
             } else {
+                if ("WHATSAPP".equals(o.channel())) {
+                    if (!messenger.canReach(o.patientId())) { // opted out since joining the list
+                        offers.deliveryFailed(o.id());
+                        return Outcome.DONE;
+                    }
+                    messenger.sendOffer(o.clinicId(), o.patientId(), o.id());
+                }
                 String what = "EARLIER".equals(info.type()) ? "An earlier time" : "A time";
                 inbox.write(o.clinicId(), inbox.userOfPatient(o.patientId()), "OFFER_CREATED:" + o.id() + ":1",
                         new InboxWriter.Message("OFFER_CREATED", what + " with " + info.doctor() + " is yours to take",
@@ -93,12 +102,7 @@ class RecoveryJobs {
         /** F38: a failed offer delivery closes the offer as DELIVERY_FAILED and moves to the next person. */
         @Override
         public void onExhausted(OutboxJob job) {
-            UUID offerId = job.uuid("offerId");
-            OfferRow o = store.offer(offerId).orElse(null);
-            if (o == null || !"PENDING".equals(o.status())) return;
-            jdbc.sql("UPDATE offer SET status = 'DELIVERY_FAILED', version = version + 1, updated_at = now() "
-                    + "WHERE id = ? AND status = 'PENDING'").param(offerId).update();
-            booking.close(o.reservationId(), "REVOKED", null, "DELIVERY_FAILED");
+            offers.deliveryFailed(job.uuid("offerId"));
         }
     }
 }

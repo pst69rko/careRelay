@@ -96,6 +96,10 @@ class WaitlistStore {
         return raw.stream().map(e -> withWindows(e, windows.getOrDefault(e.id(), List.of()))).toList();
     }
 
+    boolean clinicActive(UUID clinicId) {
+        return jdbc.sql("SELECT status = 'ACTIVE' FROM clinic WHERE id = ?").param(clinicId).query(Boolean.class).single();
+    }
+
     Map<UUID, List<LocalWindow>> windows(Collection<UUID> entryIds) {
         Map<UUID, List<LocalWindow>> out = new HashMap<>();
         if (entryIds.isEmpty()) return out;

@@ -1,7 +1,10 @@
 package com.carerelay.identity;
 
+import com.carerelay.common.CareRelayProperties;
 import com.carerelay.common.error.ApiError;
 import com.carerelay.common.error.ApiException;
+import com.carerelay.common.error.ErrorCode;
+import com.carerelay.common.messaging.PhoneNumber;
 import com.carerelay.common.security.Actor;
 import com.carerelay.common.security.ActorAuthentication;
 import com.carerelay.common.security.CurrentActor;
@@ -49,9 +52,11 @@ public class SessionController {
     private final ClinicTime time;
     private final JdbcClient jdbc;
     private final SecurityProperties props;
+    private final CareRelayProperties app;
 
     public SessionController(SignInService signIn, AccountService accounts, ClinicLookup clinics, ClinicTime time,
-                             JdbcClient jdbc, SecurityProperties props) {
+                             JdbcClient jdbc, SecurityProperties props, CareRelayProperties app) {
+        this.app = app;
         this.signIn = signIn;
         this.accounts = accounts;
         this.clinics = clinics;
@@ -64,7 +69,7 @@ public class SessionController {
             @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{3,32}",
                     message = "use 3 to 32 letters, digits, - or _") String alias,
             @NotBlank @Size(min = 8, max = 72, message = "must be 8 to 72 characters") String password,
-            UUID clinicId) {}
+            UUID clinicId, @Size(max = 100) String fullName, String whatsappNumber, Boolean whatsappConsent) {}
 
     public record LoginRequest(@NotBlank String login, @NotBlank String password, UUID clinicId) {}
 
@@ -79,16 +84,25 @@ public class SessionController {
     @PostMapping("/patients")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> register(@Valid @RequestBody RegisterRequest body) {
+        if (!app.features().patientApp()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, ErrorCode.PATIENT_APP_OFF,
+                    "Patients cannot register at the moment. Please call your clinic.");
+        }
         UUID clinicId = clinics.resolve(body.clinicId());
-        AccountService.Registered r = accounts.registerPatient(clinicId, body.alias(), body.password());
+        PhoneNumber number = body.whatsappNumber() == null || body.whatsappNumber().isBlank() ? null
+                : PhoneNumber.parse("whatsappNumber", body.whatsappNumber());
+        String name = body.fullName() == null || body.fullName().isBlank() ? null : body.fullName().trim();
+        AccountService.Registered r = accounts.registerPatient(clinicId, body.alias(), body.password(),
+                new AccountService.Contact(name, number, Boolean.TRUE.equals(body.whatsappConsent()), null));
         return Map.of("patientId", r.patientId(), "alias", r.alias(), "role", "PATIENT");
     }
 
-    /** F02: sign in with alias and password. Starts a new session (one per device). */
+    /** F02: sign in with an email (staff) or a clinic and alias. Starts a new session (one per device). */
     @PostMapping("/session")
     public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest body) {
-        UUID clinicId = clinics.resolve(body.clinicId());
-        return tokens(signIn.signIn(clinicId, body.login(), body.password()));
+        boolean email = body.clinicId() == null && body.login().contains("@");
+        UUID clinicId = email ? null : clinics.resolve(body.clinicId());
+        return tokens(signIn.signIn(clinicId, body.login().trim(), body.password()));
     }
 
     /** Swaps the refresh cookie for a new access token and a new refresh cookie (rotation). */
@@ -152,11 +166,11 @@ public class SessionController {
     }
 
     private MeResponse me(Actor a) {
-        String clinicName = jdbc.sql("SELECT name FROM clinic WHERE id = ?").param(a.clinicId())
+        String clinicName = a.clinicId() == null ? "CareRelay" : jdbc.sql("SELECT name FROM clinic WHERE id = ?").param(a.clinicId())
                 .query(String.class).single();
         Map<String, Object> profile = Map.of();
         if (a.patientId() != null) {
-            profile = jdbc.sql("SELECT id, alias, default_channel FROM patient WHERE id = ?").param(a.patientId())
+            profile = jdbc.sql("SELECT id, display_name, default_channel FROM patient WHERE id = ?").param(a.patientId())
                     .query((rs, n) -> Map.<String, Object>of("patientId", rs.getObject(1, UUID.class),
                             "alias", rs.getString(2), "defaultChannel", rs.getString(3)))
                     .single();

@@ -71,6 +71,7 @@ public class DirectoryService {
     public SpecialtyView createSpecialty(Actor actor, String name) {
         try {
             Specialty s = specialties.saveAndFlush(new Specialty(actor.clinicId(), name.trim()));
+            linkToCatalogue(s);
             return SpecialtyView.of(s);
         } catch (DataIntegrityViolationException e) {
             throw nameTaken();
@@ -84,10 +85,20 @@ public class DirectoryService {
         if (name != null) s.setName(name.trim());
         if (active != null) s.setActive(active);
         try {
-            return SpecialtyView.of(specialties.saveAndFlush(s));
+            s = specialties.saveAndFlush(s);
+            linkToCatalogue(s);
+            return SpecialtyView.of(s);
         } catch (DataIntegrityViolationException e) {
             throw nameTaken();
         }
+    }
+
+    /** Public search knows other words for a specialty through the shared list; a name not on it still works as typed. */
+    private void linkToCatalogue(Specialty s) {
+        jdbc.sql("""
+                UPDATE specialty SET catalogue_id = (SELECT id FROM specialty_catalogue
+                  WHERE lower(name) = lower(:name) OR lower(:name) = ANY (synonyms) ORDER BY name LIMIT 1) WHERE id = :id""")
+                .param("name", s.getName()).param("id", s.getId()).update();
     }
 
     // ---- locations ---------------------------------------------------------------------------------------
@@ -148,12 +159,19 @@ public class DirectoryService {
         if (!DURATIONS.contains(duration)) {
             throw ApiException.invalid("defaultDurationMinutes", "must be 15, 30 or 60");
         }
+        String login = in.login().trim();
+        boolean email = login.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
+        // clinics that joined by request sign in with an email, because short names are only unique inside one clinic
+        boolean needsEmail = jdbc.sql("SELECT registration_number IS NOT NULL AND NOT is_demo FROM clinic WHERE id = ?")
+                .param(actor.clinicId()).query(Boolean.class).single();
+        if (!email && (needsEmail || login.contains("@"))) throw ApiException.invalid("login", "enter the doctor's email");
         UUID userId;
         try {
             userId = jdbc.sql("""
-                    INSERT INTO user_account (clinic_id, login, password_hash, role)
-                    VALUES (?, ?, ?, 'DOCTOR') RETURNING id""")
-                    .params(actor.clinicId(), in.login(), encoder.encode(in.password())).query(UUID.class).single();
+                    INSERT INTO user_account (clinic_id, login, email, password_hash, role)
+                    VALUES (?, ?, ?, ?, 'DOCTOR') RETURNING id""")
+                    .params(actor.clinicId(), login, email ? login : null, encoder.encode(in.password()))
+                    .query(UUID.class).single();
         } catch (DataIntegrityViolationException e) {
             throw new ApiException(HttpStatus.CONFLICT, ErrorCode.ALIAS_TAKEN, "This sign-in name is already taken.");
         }
@@ -205,16 +223,6 @@ public class DirectoryService {
             d.setActive(true);
         }
         return view(actor.clinicId(), doctors.saveAndFlush(d));
-    }
-
-    public record PatientSummary(UUID id, String alias) {}
-
-    public List<PatientSummary> findPatients(Actor actor, String q) {
-        String prefix = (q == null ? "" : q.trim().toLowerCase()).replace("\\", "").replace("%", "").replace("_", "\\_");
-        return jdbc.sql("""
-                SELECT id, alias FROM patient WHERE clinic_id = ? AND lower(alias) LIKE ? ORDER BY alias LIMIT 20""")
-                .params(actor.clinicId(), prefix + "%")
-                .query((rs, n) -> new PatientSummary(rs.getObject(1, UUID.class), rs.getString(2))).list();
     }
 
     // ---- helpers -----------------------------------------------------------------------------------------

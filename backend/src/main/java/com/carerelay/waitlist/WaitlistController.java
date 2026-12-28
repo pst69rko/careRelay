@@ -6,6 +6,7 @@ import com.carerelay.common.security.CurrentActor;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -48,7 +49,7 @@ public class WaitlistController {
 
     public record JoinBody(UUID doctorId, @NotNull @Valid DateRange dateRange,
                            List<WaitlistService.Window> localWindows, Integer noticeMinutes, String channel,
-                           UUID originalVisitId, UUID patientId) {}
+                           UUID originalVisitId, UUID patientId, @Size(max = 200) String purpose) {}
 
     @PostMapping("/waitlist")
     @PreAuthorize("hasAnyRole('PATIENT','ADMIN')")
@@ -58,7 +59,7 @@ public class WaitlistController {
         return idempotency.execute(actor, "POST /waitlist", key, b.doctorId(), b, () -> ResponseEntity
                 .status(HttpStatus.CREATED).body(waitlist.join(actor, new WaitlistService.JoinRequest(b.doctorId(),
                         b.dateRange().from(), b.dateRange().to(), b.localWindows(), b.noticeMinutes(), b.channel(),
-                        b.originalVisitId(), b.patientId()))));
+                        b.originalVisitId(), b.patientId(), b.purpose()))));
     }
 
     @GetMapping("/waitlist")

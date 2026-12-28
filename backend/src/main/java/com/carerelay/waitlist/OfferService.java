@@ -55,7 +55,7 @@ public class OfferService {
 
     private static final String SELECT = """
             SELECT o.id, o.status, w.type, o.channel, o.offered_at, o.expires_at, s.start_at, s.end_at, d.id,
-              d.display_name, l.name, p.alias, a.id, a.start_at, a.end_at, a.status, a.reference_code,
+              d.display_name, l.name, p.display_name, a.id, a.start_at, a.end_at, a.status, a.reference_code,
               o.resulting_visit_id, o.version
             FROM offer o JOIN wait_entry w ON w.id = o.wait_entry_id JOIN vacancy v ON v.id = o.vacancy_id
             JOIN slot s ON s.id = v.slot_id JOIN doctor d ON d.id = s.doctor_id JOIN location l ON l.id = s.location_id
@@ -99,7 +99,9 @@ public class OfferService {
         Instant now = time.now();
         if (!"PENDING".equals(o.status()) || !now.isBefore(o.expiresAt())) throw closed(o, now);
         if ("ACCEPT".equals(decision)) {
-            BookingService.Booked b = booking.consume(actor, o.reservationId(), null, null);
+            BookingService.Booked b = booking.consume(actor, o.reservationId(), null, null,
+                    jdbc.sql("SELECT COALESCE(purpose, '') FROM wait_entry WHERE id = ?").param(o.entryId())
+                            .query(String.class).single());
             jdbc.sql("UPDATE offer SET replied_by = ?, call_outcome = ? WHERE id = ?")
                     .params(actor.userId(), callOutcome, o.id()).update();
             return new ReplyResult(o.id(), "ACCEPTED", b.appointmentId(), b.referenceCode());
@@ -115,6 +117,16 @@ public class OfferService {
                 + "updated_at = now() WHERE offer_id = ? AND status IN ('OPEN','CANCELLED')").params(callOutcome, o.id())
                 .update();
         return new ReplyResult(o.id(), "DECLINED", null, null);
+    }
+
+    /** F38: an offer that could not be delivered is closed at once, so the next patient is asked without waiting. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void deliveryFailed(UUID offerId) {
+        OfferRow o = store.offer(offerId).orElse(null);
+        if (o == null || !"PENDING".equals(o.status())) return;
+        jdbc.sql("UPDATE offer SET status = 'DELIVERY_FAILED', version = version + 1, updated_at = now() "
+                + "WHERE id = ? AND status = 'PENDING'").param(offerId).update();
+        booking.close(o.reservationId(), "REVOKED", null, "DELIVERY_FAILED");
     }
 
     static ApiException closed(OfferRow o, Instant now) {

@@ -34,9 +34,11 @@ public class DemoController {
     private final TransactionTemplate tx;
     private final SlotGenerationJob generation;
     private final CareRelayProperties props;
+    private final DemoHistory history;
 
     public DemoController(Clock clock, JdbcClient jdbc, TransactionTemplate tx, SlotGenerationJob generation,
-                          CareRelayProperties props) {
+                          CareRelayProperties props, DemoHistory history) {
+        this.history = history;
         this.props = props;
         this.clock = clock;
         this.jdbc = jdbc;
@@ -97,6 +99,12 @@ public class DemoController {
                 "DELETE FROM inbox_item WHERE clinic_id = :c",
                 "DELETE FROM decision_event WHERE clinic_id = :c",
                 "DELETE FROM call_task WHERE clinic_id = :c",
+                "DELETE FROM whatsapp_inbound WHERE clinic_id = :c",
+                "DELETE FROM whatsapp_message WHERE clinic_id = :c",
+                "DELETE FROM bill_payment WHERE clinic_id = :c",
+                "DELETE FROM bill_item WHERE clinic_id = :c",
+                "DELETE FROM bill WHERE clinic_id = :c",
+                "UPDATE clinic SET last_bill_number = 0 WHERE id = :c",
                 "DELETE FROM offer_skip WHERE vacancy_id IN (SELECT id FROM vacancy WHERE clinic_id = :c)",
                 "DELETE FROM offer WHERE clinic_id = :c",
                 "DELETE FROM walk_in WHERE clinic_id = :c",
@@ -115,8 +123,9 @@ public class DemoController {
                 "DELETE FROM slot WHERE clinic_id = :c",
             };
             for (String sql : steps) jdbc.sql(sql).param("c", c).update();
+            if (clock instanceof OffsetClock adjustable) adjustable.reset();
+            history.seed(c);
         });
-        if (clock instanceof OffsetClock adjustable) adjustable.reset();
         return new ResetResult(generation.runAll());
     }
 }

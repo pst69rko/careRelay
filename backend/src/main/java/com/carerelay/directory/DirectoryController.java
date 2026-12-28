@@ -33,7 +33,7 @@ public class DirectoryController {
     public record LocationRequest(@NotBlank @Size(max = 80) String name, @Size(max = 200) String addressLine) {}
     public record LocationPatch(@Size(min = 1, max = 80) String name, @Size(max = 200) String addressLine,
                                 Integer version) {}
-    public record DoctorRequest(@NotBlank @Size(min = 3, max = 32) String login,
+    public record DoctorRequest(@NotBlank @Size(min = 3, max = 200) String login,
                                 @NotBlank @Size(min = 8, max = 72) String password,
                                 @NotBlank @Size(max = 80) String displayName,
                                 @NotNull UUID specialtyId, @NotNull UUID defaultLocationId,
@@ -100,11 +100,5 @@ public class DirectoryController {
     public DirectoryService.DoctorView updateDoctor(@PathVariable UUID id,
                                                     @RequestBody DirectoryService.DoctorPatch body) {
         return service.updateDoctor(CurrentActor.require(), id, body);
-    }
-
-    @GetMapping("/admin/patients")
-    @PreAuthorize("hasRole('ADMIN')")
-    public List<DirectoryService.PatientSummary> patients(@RequestParam(required = false) String q) {
-        return service.findPatients(CurrentActor.require(), q);
     }
 }

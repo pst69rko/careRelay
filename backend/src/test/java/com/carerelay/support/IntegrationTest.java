@@ -34,10 +34,13 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * Each test builds its own clinic (workspace), so tests never see each other's data.
  */
 @SpringBootTest(properties = {"carerelay.generator-cron=-", "spring.main.lazy-initialization=false",
-        "carerelay.workers-enabled=false"})
+        "carerelay.workers-enabled=false", "carerelay.whatsapp.app-secret=" + IntegrationTest.APP_SECRET,
+        "carerelay.whatsapp.verify-token=verify-me", "carerelay.rate-limits.public-writes-per-hour=10000",
+        "carerelay.rate-limits.public-reads-per-minute=10000"})
 @AutoConfigureMockMvc
 @Import(IntegrationTest.Config.class)
 public abstract class IntegrationTest {
+    public static final String APP_SECRET = "test-app-secret";
     public static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     public static final Instant T0 = LocalDateTime.of(2027, 6, 10, 10, 0).atZone(IST).toInstant();
 
@@ -101,6 +104,12 @@ public abstract class IntegrationTest {
                     + r.getResponse().getContentAsString());
         }
         return auth(r);
+    }
+
+    /** Staff and platform sign-in by email, without naming a clinic. */
+    protected MvcResult loginByEmail(String email, String password) throws Exception {
+        return mvc.perform(post("/api/v1/session").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"login\":\"%s\",\"password\":\"%s\"}".formatted(email, password))).andReturn();
     }
 
     protected static Auth auth(MvcResult r) throws Exception {

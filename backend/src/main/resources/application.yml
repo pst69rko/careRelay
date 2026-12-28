@@ -20,6 +20,7 @@ spring:
 
 server:
   port: ${PORT:8080}
+  forward-headers-strategy: ${FORWARD_HEADERS:none}   # "native" behind a proxy, so limits see the visitor's address
 
 management:
   endpoints:
@@ -52,6 +53,20 @@ carerelay:
   rate-limits:
     login-failures: 5
     login-lock: 5m
+    public-writes-per-hour: 20     # per address: clinic requests and patient registrations
+    public-reads-per-minute: 120   # per address: search
+  platform-admin:                  # creates the first platform administrator; no screen can do this
+    email: ${PLATFORM_ADMIN_EMAIL:}
+    password: ${PLATFORM_ADMIN_PASSWORD:}
+  whatsapp:
+    mode: ${WHATSAPP_MODE:SIMULATED}   # SIMULATED shows messages inside the app; CLOUD sends through Meta
+    offer-window: 15m                  # time to answer an offer sent by WhatsApp
+    quiet-from: "21:00"                # no offers from here...
+    quiet-to: "08:00"                  # ...until here, clinic time
+    phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+    access-token: ${WHATSAPP_ACCESS_TOKEN:}
+    app-secret: ${WHATSAPP_APP_SECRET:}
+    verify-token: ${WHATSAPP_VERIFY_TOKEN:}
   demo:
     enabled: false
     password: ${CARERELAY_DEMO_PASSWORD:}
@@ -70,6 +85,7 @@ carerelay:
     walkins: true
     proposals: true
     email: false
+    patient-app: ${PATIENT_APP_ENABLED:true}   # false at go-live: patients cannot register, sign in or use old tokens
 
 logging:
   pattern:

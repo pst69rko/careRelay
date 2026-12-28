@@ -25,7 +25,9 @@ class ArchitectureTest {
                     "com.carerelay.directory..", "com.carerelay.availability..", "com.carerelay.booking..",
                     "com.carerelay.demo..", "com.carerelay.waitlist..", "com.carerelay.disruption..",
                     "com.carerelay.delivery..", "com.carerelay.reporting..", "com.carerelay.walkin..",
-                    "com.carerelay.live..", "com.carerelay.simulation..");
+                    "com.carerelay.live..", "com.carerelay.simulation..", "com.carerelay.whatsapp..",
+                    "com.carerelay.patients..", "com.carerelay.billing..", "com.carerelay.onboarding..",
+                    "com.carerelay.discovery..");
 
     /**
      * Only the booking module writes slots, reservations and visits (spec 11, "only the booking service converts an
@@ -57,4 +59,10 @@ class ArchitectureTest {
             .should().callMethod(java.time.Instant.class, "now")
             .orShould().callMethod(java.time.LocalDate.class, "now")
             .orShould().callMethod(java.time.LocalDateTime.class, "now");
+
+    /** Ports and adapters (ADR 0011): only the whatsapp module knows which provider sends the messages. */
+    @ArchTest
+    static final ArchRule nobodyDependsOnWhatsApp = noClasses()
+            .that().resideOutsideOfPackage("com.carerelay.whatsapp..")
+            .should().dependOnClassesThat().resideInAPackage("com.carerelay.whatsapp..");
 }

@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 
 /**
  * Adapter from a verified {@link Jwt} to our own {@link ActorAuthentication}. Spring's resource server calls it
@@ -13,9 +14,17 @@ import org.springframework.security.oauth2.jwt.Jwt;
  */
 public class ActorJwtConverter implements Converter<Jwt, ActorAuthentication> {
 
+    private final boolean patientApp;
+
+    /** @param patientApp false refuses every patient token, also ones issued before the switch was turned off */
+    public ActorJwtConverter(boolean patientApp) {
+        this.patientApp = patientApp;
+    }
+
     @Override
     public ActorAuthentication convert(Jwt jwt) {
         Role role = Role.valueOf(jwt.getClaimAsString(JwtClaims.ROLE));
+        if (role == Role.PATIENT && !patientApp) throw new InvalidBearerTokenException("The patient app is switched off");
         Actor actor = new Actor(
                 UUID.fromString(jwt.getSubject()),
                 uuid(jwt, JwtClaims.CLINIC_ID),
