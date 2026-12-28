@@ -19,6 +19,10 @@ services:
         value: native   # real visitor address behind Render's proxy, for the public rate limit
       - key: PATIENT_APP_ENABLED
         value: "true"   # set to "false" at go-live: patients can no longer register or sign in
+      - key: PUBLIC_SEARCH_ENABLED
+        value: "true"   # Find a doctor; separate from the patient app
+      - key: RECOVERY_MODE
+        value: STAFF    # the administrator chooses who is asked; AUTOMATIC lets the engine choose
       - key: PLATFORM_ADMIN_EMAIL
         sync: false     # creates the first platform administrator, who approves clinics
       - key: PLATFORM_ADMIN_PASSWORD
