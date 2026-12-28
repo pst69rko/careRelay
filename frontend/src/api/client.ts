@@ -104,11 +104,12 @@ export function refreshAccessToken(): Promise<boolean> {
 
 const COOKIE_ENDPOINTS = ['/session', '/session/refresh'];
 
-export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+/** The call itself: headers, and one retry after a silent refresh. */
+async function send(path: string, init: RequestInit & { json?: unknown }): Promise<Response> {
   const method = (init.method ?? 'GET').toUpperCase();
   const cookieCall = COOKIE_ENDPOINTS.includes(path) && method === 'POST';
 
-  const send = async () => {
+  const once = async () => {
     const headers = new Headers(init.headers);
     headers.set('Accept', 'application/json');
     if (init.json !== undefined) headers.set('Content-Type', 'application/json');
@@ -123,9 +124,19 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
     });
   };
 
-  let res = await send();
-  if (res.status === 401 && !cookieCall && (await refreshAccessToken())) res = await send();
+  const res = await once();
+  return res.status === 401 && !cookieCall && (await refreshAccessToken()) ? once() : res;
+}
 
+/** A file behind the sign-in: a plain link cannot carry the token, so it is fetched and handed over as a local address. */
+export async function fetchFile(path: string): Promise<Blob> {
+  const res = await send(path, {});
+  if (!res.ok) throw new ApiError(res.status, 'ERROR', 'This file could not be opened.');
+  return res.blob();
+}
+
+export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  const res = await send(path, init);
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   const body = text ? JSON.parse(text) : undefined;

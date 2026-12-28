@@ -71,7 +71,8 @@ class PatientController {
         return patients.record(CurrentActor.require(), id);
     }
 
-    public record BookBody(@NotNull UUID slotId, @NotNull UUID patientId,
+    /** @param minutes the length of the visit; null means the length of the time itself */
+    public record BookBody(@NotNull UUID slotId, @NotNull UUID patientId, Integer minutes,
                            @NotBlank(message = "say why the patient is coming") @Size(max = 200) String purpose) {}
 
     /** The hospital administrator books for a patient: hold and visit in one commit. A time just taken answers 409. */
@@ -83,8 +84,8 @@ class PatientController {
             if (patients.get(actor, body.patientId()).whatsappNumber() == null) {
                 throw ApiException.invalid("whatsappNumber", "add this patient's WhatsApp number first");
             }
-            var hold = booking.hold(actor, new BookingService.HoldRequest(body.slotId(), null, body.patientId(), null));
-            return ResponseEntity.status(HttpStatus.CREATED).body(booking.confirm(actor, hold.holdId(), body.purpose()));
+            return ResponseEntity.status(HttpStatus.CREATED).body(booking.bookNow(actor, new BookingService.HoldRequest(
+                    body.slotId(), null, body.patientId(), null, body.minutes(), true), null, null, body.purpose()));
         });
     }
 }

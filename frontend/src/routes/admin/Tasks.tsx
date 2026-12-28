@@ -2,22 +2,13 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Box, Button, Link, Typography } from '@mui/material';
 import { api } from '../../api/client';
-import type { Board, CallTask } from '../../api/types';
+import type { CallTask } from '../../api/types';
 import { useAction } from '../../api/useAction';
 import { say } from '../../components/toast';
-import { Choices, Empty, ErrorNote, Loading, PageHeader, Popup, Row, Rows, SectionTabs, Segmented, Status, TimeLeft, display, errorText } from '../../components/ui';
-import { relativeWhen, todayIst } from '../../time/ist';
+import { Choices, Empty, ErrorNote, Loading, PageHeader, Popup, Row, Rows, Segmented, Status, TimeLeft, display, errorText } from '../../components/ui';
+import { relativeWhen } from '../../time/ist';
 import { CALL_OUTCOMES, humanize, labelOf } from '../../words';
-
-export function TodoTabs() {
-  const today = todayIst();
-  const board = useQuery({ queryKey: ['board', today], queryFn: () => api<Board>(`/admin/board?date=${today}`) });
-  return <SectionTabs items={[
-    { to: '/admin/tasks', label: 'Calls', count: board.data?.openTasks },
-    { to: '/admin/cases', label: 'Visits to rebook', count: board.data?.openCases },
-    { to: '/admin/vacancies', label: 'Freed times', count: board.data?.reviewVacancies },
-  ]} />;
-}
+import { DeskTabs } from './DeskTabs';
 
 function describe(t: CallTask): { title: string; sub: string } {
   const when = t.slotStart ? relativeWhen(t.slotStart) : '';
@@ -48,8 +39,8 @@ export function Tasks() {
 
   return (
     <>
-      <PageHeader tight title="To do" />
-      <TodoTabs />
+      <PageHeader tight title="Front desk" />
+      <DeskTabs />
       <Segmented label="Calls" value={status} onChange={setStatus} options={[['OPEN', 'Open'], ['DONE', 'Done'], ['EXPIRED', 'Ended']]} />
       {tasks.isLoading && <Loading />}
       <ErrorNote error={tasks.error ?? (calling ? null : record.error)} />

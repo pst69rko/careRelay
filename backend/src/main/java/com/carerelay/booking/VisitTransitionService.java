@@ -6,6 +6,7 @@ import com.carerelay.common.audit.DecisionEventWriter;
 import com.carerelay.common.error.ApiException;
 import com.carerelay.common.error.ErrorCode;
 import com.carerelay.common.security.Actor;
+import com.carerelay.common.outbox.OutboxWriter;
 import com.carerelay.common.time.ClinicTime;
 import java.time.Instant;
 import java.util.Map;
@@ -26,13 +27,15 @@ public class VisitTransitionService {
     private final ClinicTime time;
     private final CareRelayProperties props;
     private final DecisionEventWriter audit;
+    private final OutboxWriter outbox;
 
     public VisitTransitionService(BookingStore store, ClinicTime time, CareRelayProperties props,
-                                  DecisionEventWriter audit) {
+                                  DecisionEventWriter audit, OutboxWriter outbox) {
         this.store = store;
         this.time = time;
         this.props = props;
         this.audit = audit;
+        this.outbox = outbox;
     }
 
     public record Result(UUID appointmentId, String status, int version) {}
@@ -57,7 +60,7 @@ public class VisitTransitionService {
                     "This visit changed in the meantime. Reload and try again.", null, "REFRESH", null);
         }
         VisitState from = VisitState.valueOf(v.status());
-        VisitState.Transition t = from.manualTo(to)
+        VisitState.Transition t = from.manualTo(to, actor.role())
                 .orElseThrow(() -> BookingService.invalidTransition(from.name(), to.name()));
         if (t.role() != actor.role()) throw ApiException.forbidden();
         if (!t.guard().allows(new VisitState.Clock(now, v.start(), v.end(), props.checkinEarly()))) {
@@ -74,6 +77,11 @@ public class VisitTransitionService {
         }
         audit.write(new DecisionEventWriter.Event(actor.clinicId(), actor.userId(), v.patientId(), "APPOINTMENT",
                 v.id(), "VISIT_" + to.name(), from.name(), to.name(), reasonCode, Map.of()));
+        if (to == VisitState.COMPLETED) {
+            outbox.notify(actor.clinicId(), "VISIT_COMPLETED", "APPOINTMENT", v.id(), "VISIT_COMPLETED:" + v.id(),
+                    store.patientUser(v.patientId()), "Visit completed: " + v.referenceCode(),
+                    "Thank you for coming. Reports the clinic adds appear with this visit.", "/visits/" + v.id(), null, null);
+        }
         return new Result(v.id(), to.name(), v.version() + 1);
     }
 }

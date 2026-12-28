@@ -1,12 +1,17 @@
 package com.carerelay.waitlist;
 
 import com.carerelay.booking.BookingService;
+import com.carerelay.common.CareRelayProperties;
 import com.carerelay.common.audit.DecisionEventWriter;
+import com.carerelay.common.error.ApiException;
+import com.carerelay.common.error.ErrorCode;
 import com.carerelay.common.outbox.OutboxWriter;
 import com.carerelay.common.time.ClinicTime;
 import com.carerelay.waitlist.WaitlistStore.VacancyRow;
 import com.carerelay.waitlist.engine.Exclusion;
+import com.carerelay.waitlist.engine.Model.Channel;
 import com.carerelay.waitlist.engine.Model.EntryType;
+import com.carerelay.waitlist.engine.Model.OfferHistory;
 import com.carerelay.waitlist.engine.Model.PatientState;
 import com.carerelay.waitlist.engine.Model.WaitEntry;
 import com.carerelay.waitlist.engine.NextStep;
@@ -21,6 +26,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,7 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
  * then either create the PENDING offer together with its exclusive reservation (slot OFFERED) and the delivery job,
  * or release the vacancy to public search, or close it.
  *
- * <p>Runs only from RECOVERY_NEXT jobs (on vacancy creation and once per closed offer), never while an offer is
+ * <p>In STAFF mode the choice is the administrator's ({@link StaffRefillService}). Runs only from RECOVERY_NEXT jobs (on vacancy creation and once per closed offer), never while an offer is
  * PENDING. The doctor row lock serializes it with every booking for that doctor.
  */
 @Service
@@ -46,9 +52,11 @@ public class RecoveryCoordinator {
     private final ClinicTime time;
     private final DecisionEventWriter audit;
     private final OutboxWriter outbox;
+    private final CareRelayProperties props;
 
     public RecoveryCoordinator(WaitlistStore store, RecoveryEngine engine, BookingService booking, JdbcClient jdbc,
-                               ClinicTime time, DecisionEventWriter audit, OutboxWriter outbox) {
+                               ClinicTime time, DecisionEventWriter audit, OutboxWriter outbox,
+                               CareRelayProperties props) {
         this.store = store;
         this.engine = engine;
         this.booking = booking;
@@ -56,6 +64,7 @@ public class RecoveryCoordinator {
         this.time = time;
         this.audit = audit;
         this.outbox = outbox;
+        this.props = props;
     }
 
     /** Result for logs and tests. */
@@ -75,6 +84,7 @@ public class RecoveryCoordinator {
         if (!"RECOVERY".equals(v.status())) return new Outcome.NothingToDo("vacancy is " + v.status());
         if (!store.clinicActive(v.clinicId())) return new Outcome.NothingToDo("the clinic is suspended");
         if (store.hasPendingOffer(v.id())) return new Outcome.NothingToDo("an offer is pending");
+        if (props.recoveryMode() == CareRelayProperties.RecoveryMode.STAFF) return keepForStaff(v);
 
         Set<UUID> excludedUnderLock = new HashSet<>();
         for (int round = 0; round < 50; round++) {
@@ -122,26 +132,61 @@ public class RecoveryCoordinator {
         return new Outcome.NothingToDo("too many rounds");
     }
 
+    /**
+     * STAFF mode: the time stays off public search while the administrator can still ask somebody, and goes public as
+     * soon as nobody is left to ask. A question that was not answered may be asked again, so only a "no" counts.
+     */
+    private Outcome keepForStaff(VacancyRow v) {
+        Instant now = time.now();
+        if (!now.isBefore(v.start())) {
+            closeUnfilled(v, now);
+            return new Outcome.Closed();
+        }
+        var no = new OfferHistory(Set.copyOf(jdbc.sql("SELECT patient_id FROM offer WHERE vacancy_id = ? "
+                + "AND status = 'DECLINED'").param(v.id()).query(UUID.class).list()));
+        boolean somebody = store.activeEntries(v.clinicId(), v.doctorId()).stream().anyMatch(e -> engine
+                .exclusionForStaff(e, v.snapshot(), store.patientState(e.patientId()), no).isEmpty());
+        if (somebody) return new Outcome.Waiting();
+        releaseToPublic(v, now, "NOBODY_WAITING");
+        return new Outcome.Released();
+    }
+
+    /** Staff want to fill a time that already went public or waits for review: off the search again first. */
+    void takeBack(VacancyRow v) {
+        if ("RECOVERY".equals(v.status())) return;
+        if (!booking.moveSlot(v.slotId(), Set.of("AVAILABLE", "REVIEW"), "RECOVERY")) {
+            throw new ApiException(HttpStatus.CONFLICT, ErrorCode.SLOT_TAKEN, "Somebody just took this time.", null,
+                    "REFRESH", null);
+        }
+        jdbc.sql("UPDATE vacancy SET status = 'RECOVERY', released_at = NULL, review_due_at = NULL, "
+                + "version = version + 1, updated_at = now() WHERE id = ?").param(v.id()).update();
+    }
+
     private Outcome offer(VacancyRow v, NextStep.MakeOffer m, Instant now) {
-        WaitEntry e = m.entry();
+        return offer(v, m.entry(), m.channel(), m.expiresAt(), now, null, m.skipped().size());
+    }
+
+    /** @param askedBy the administrator who chose this person, or null when the engine did */
+    Outcome.Offered offer(VacancyRow v, WaitEntry e, Channel channel, Instant expiresAt, Instant now, UUID askedBy,
+                          int skipped) {
         UUID prior = e.type() == EntryType.EARLIER ? e.original().id() : null;
-        UUID reservation = booking.reserveForOffer(v.clinicId(), v.slotId(), e.patientId(), prior, m.expiresAt());
+        UUID reservation = booking.reserveForOffer(v.clinicId(), v.slotId(), e.patientId(), prior, expiresAt);
         UUID offerId = jdbc.sql("""
                 INSERT INTO offer (clinic_id, vacancy_id, wait_entry_id, patient_id, reservation_id, channel,
-                  offered_at, expires_at, offered_local_date)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
-                .params(v.clinicId(), v.id(), e.id(), e.patientId(), reservation, m.channel().name(),
-                        Timestamp.from(now), Timestamp.from(m.expiresAt()), time.date(now))
+                  offered_at, expires_at, offered_local_date, asked_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""")
+                .params(v.clinicId(), v.id(), e.id(), e.patientId(), reservation, channel.name(),
+                        Timestamp.from(now), Timestamp.from(expiresAt), time.date(now), askedBy)
                 .query(UUID.class).single();
-        audit.write(new DecisionEventWriter.Event(v.clinicId(), null, e.patientId(), "OFFER", offerId,
+        audit.write(new DecisionEventWriter.Event(v.clinicId(), askedBy, e.patientId(), "OFFER", offerId,
                 "OFFER_CREATED", null, "PENDING", null,
-                Map.of("vacancyId", v.id().toString(), "entryId", e.id().toString(), "channel", m.channel().name(),
-                        "expiresAt", m.expiresAt().toString(), "skipped", m.skipped().size())));
-        audit.write(new DecisionEventWriter.Event(v.clinicId(), null, null, "VACANCY", v.id(), "OFFER_MADE",
+                Map.of("vacancyId", v.id().toString(), "entryId", e.id().toString(), "channel", channel.name(),
+                        "expiresAt", expiresAt.toString(), "skipped", skipped)));
+        audit.write(new DecisionEventWriter.Event(v.clinicId(), askedBy, null, "VACANCY", v.id(), "OFFER_MADE",
                 "RECOVERY", "RECOVERY", null, Map.of("offerId", offerId.toString())));
         outbox.enqueue(OutboxWriter.Job.now(v.clinicId(), "OFFER_CREATED", "OFFER", offerId,
                 "OFFER_CREATED:" + offerId + ":1", Map.of("offerId", offerId.toString())));
-        return new Outcome.Offered(offerId, e.patientId(), m.expiresAt());
+        return new Outcome.Offered(offerId, e.patientId(), expiresAt);
     }
 
     void releaseToPublic(VacancyRow v, Instant now, String reason) {

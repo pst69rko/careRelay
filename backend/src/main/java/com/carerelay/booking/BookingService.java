@@ -41,7 +41,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(propagation = Propagation.MANDATORY)
 public class BookingService {
-    public static final Set<String> PATIENT_REASONS = Set.of("PATIENT_UNWELL", "PATIENT_CONFLICT", "PATIENT_OTHER");
     public static final Set<String> PROVIDER_REASONS =
             Set.of("DOCTOR_LEAVE", "DOCTOR_SICK", "PROVIDER_CANCEL", "CLINIC_CLOSURE");
 
@@ -72,7 +71,16 @@ public class BookingService {
     // Public views
     // =========================================================================================================
 
-    public record HoldRequest(UUID slotId, UUID priorVisitId, UUID patientId, UUID caseId) {}
+    /**
+     * @param minutes how long the visit is; null means the length of the time itself, or of the visit being moved
+     * @param refill  staff give a cancelled time to somebody directly, although it is kept for the waiting list
+     */
+    public record HoldRequest(UUID slotId, UUID priorVisitId, UUID patientId, UUID caseId, Integer minutes,
+                              boolean refill) {
+        public HoldRequest(UUID slotId, UUID priorVisitId, UUID patientId, UUID caseId) {
+            this(slotId, priorVisitId, patientId, caseId, null, false);
+        }
+    }
 
     public record HoldView(UUID holdId, String kind, String state, UUID slotId, UUID patientId, String patientAlias,
                            UUID priorVisitId, UUID caseId, OffsetDateTime expiresAt, OffsetDateTime serverNow,
@@ -110,6 +118,10 @@ public class BookingService {
                 SlotRow slot = store.lockSlot(t.slot().id());
                 expireDueFor(t.patientId(), slot.id());
                 slot = store.lockSlot(slot.id()); // re-read after lazy expiry may have freed it
+                if (req.refill() && t.actor().isAdmin() && "RECOVERY".equals(slot.status())) {
+                    store.moveSlot(slot.id(), Set.of("RECOVERY"), "AVAILABLE"); // same transaction: nobody can see it free
+                    slot = store.lockSlot(slot.id());
+                }
                 VisitRow prior = req.priorVisitId() == null ? null : store.lockVisit(req.priorVisitId());
                 if (!active) throw new ApiException(HttpStatus.CONFLICT, ErrorCode.SLOT_TAKEN,
                         "This doctor is not taking bookings.");
@@ -126,11 +138,13 @@ public class BookingService {
                 checkSlotBookable(t.slot(), now, cutoffFor(t.actor()));
                 checkNoLiveReservation(t.patientId());
                 if (t.prior() != null) checkPrior(t, t.slot());
-                checkNoOverlap(t.patientId(), t.slot(), t.prior() == null ? null : t.prior().id());
             }
 
             @Override
-            protected HoldView apply(HoldTarget t, Instant now) {
+            protected HoldView apply(HoldTarget found, Instant now) {
+                HoldTarget t = new HoldTarget(found.actor(), found.patientId(),
+                        fit(found.slot(), req.minutes(), found.prior()), found.prior(), found.caseId());
+                checkNoOverlap(t.patientId(), t.slot(), t.prior() == null ? null : t.prior().id());
                 Instant expires = min(now.plus(props.holdTtl()), t.slot().start().minus(cutoffFor(t.actor())));
                 UUID id = insertReservation(t.slot(), t.patientId(), "HOLD", t.prior() == null ? null : t.prior().id(),
                         t.caseId(), t.actor().userId(), expires);
@@ -142,6 +156,27 @@ public class BookingService {
                 return view(t.actor(), id);
             }
         }.run();
+    }
+
+    /**
+     * Hold and visit in one commit, for staff with the patient in front of them or on the phone: nothing is left on hold
+     * and a time that was just taken changes nothing.
+     */
+    public Booked bookNow(Actor actor, HoldRequest req, String channelOverride, String causeCode, String purpose) {
+        return consume(actor, hold(actor, req).holdId(), channelOverride, causeCode, purpose);
+    }
+
+    /** The time in the length asked for: a visit that is moved keeps its length (F18). */
+    private SlotRow fit(SlotRow slot, Integer asked, VisitRow prior) {
+        int minutes = prior != null ? prior.minutes() : asked != null ? asked : slot.minutes();
+        if (minutes % 15 != 0 || minutes < 15 || minutes > 240) {
+            throw ApiException.invalid("minutes", "must be a multiple of 15, up to 240");
+        }
+        if (minutes < slot.minutes()) {
+            throw ApiException.invalid("minutes", "this doctor's times are " + slot.minutes() + " minutes long");
+        }
+        return store.join(slot, minutes).orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, ErrorCode.SLOT_TAKEN,
+                "There is not enough free time here for a visit of " + minutes + " minutes.", null, "REFRESH", null));
     }
 
     /** Hold or reservation detail with serverNow, for the review screen. Owner or admin only (else 404). */
@@ -233,7 +268,8 @@ public class BookingService {
                             "Your hold has ended and the time was released. Please choose a time again.", null,
                             "REFRESH", null);
                 }
-                Duration cutoff = "HOLD".equals(r.kind()) ? cutoffFor(actor) : props.bookingCutoff();
+                // an offer or a proposal carries its own deadline, checked above
+                Duration cutoff = "HOLD".equals(r.kind()) ? cutoffFor(actor) : Duration.ZERO;
                 if (!t.slot().start().isAfter(now.plus(cutoff))) {
                     throw new ApiException(HttpStatus.CONFLICT, ErrorCode.CUTOFF_PASSED,
                             "It is too close to the start time to book.");
@@ -311,8 +347,8 @@ public class BookingService {
         }
         Instant remindAt = slot.start().minus(props.reminderBefore());
         if (remindAt.isAfter(now)) {
-            outbox.notify(actor.clinicId(), "REMINDER_24H", "APPOINTMENT", visitId, "REMINDER_24H:" + visitId, user,
-                    "Reminder: visit tomorrow", "Your visit with " + doctor + " is on " + time.label(slot.start())
+            outbox.notify(actor.clinicId(), "VISIT_REMINDER", "APPOINTMENT", visitId, "VISIT_REMINDER:" + visitId, user,
+                    "Reminder: your visit is in one hour", "Your visit with " + doctor + " is on " + time.label(slot.start())
                             + ". Reference " + reference + ".",
                     "/visits/" + visitId, remindAt, visitId);
         }
@@ -385,14 +421,17 @@ public class BookingService {
     // Cancel (F19)
     // =========================================================================================================
 
+    /**
+     * Cancels a visit. A patient may cancel their own until it starts. The clinic may cancel any visit that is not
+     * completed, for any {@link CancelReason}; the reason decides what happens to the time.
+     */
     public Cancelled cancel(Actor actor, UUID visitId, String reasonCode, Integer version) {
         if (reasonCode != null && PROVIDER_REASONS.contains(reasonCode)) {
             throw new ApiException(HttpStatus.CONFLICT, ErrorCode.USE_ABSENCE_ENDPOINT,
-                    "A clinic-side cancellation is recorded as an absence (Block time), not as a patient cancellation.");
+                    "A doctor's absence is recorded as time off (Block time), not as single cancellations.");
         }
-        if (reasonCode == null || !PATIENT_REASONS.contains(reasonCode)) {
-            throw ApiException.invalid("reasonCode", "must be PATIENT_UNWELL, PATIENT_CONFLICT or PATIENT_OTHER");
-        }
+        CancelReason reason = CancelReason.of(reasonCode).filter(r -> actor.isAdmin() || r.patientMayUse())
+                .orElseThrow(() -> ApiException.invalid("reasonCode", "choose a reason"));
         record Target(VisitRow visit, List<ReservationRow> bound) {}
         return new BookingCommand<Target, Cancelled>(time::now) {
             @Override
@@ -416,39 +455,58 @@ public class BookingService {
 
             @Override
             protected void guard(Target t, Instant now) {
-                if ("CANCELLED_PATIENT".equals(t.visit().status())) return; // repeated cancel: stored result
-                if (version != null && version != t.visit().version()) {
+                VisitRow v = t.visit();
+                if (reason.result.name().equals(v.status())) return; // repeated cancel: stored result
+                if (version != null && version != v.version()) {
                     throw new ApiException(HttpStatus.PRECONDITION_FAILED, ErrorCode.STALE_VERSION,
                             "This visit changed in the meantime. Reload and try again.", null, "REFRESH", null);
                 }
-                if (!"BOOKED".equals(t.visit().status()) || !now.isBefore(t.visit().start())) {
-                    throw invalidTransition(t.visit().status(), "CANCELLED_PATIENT");
+                boolean started = !now.isBefore(v.start());
+                boolean allowed = actor.isAdmin() ? VisitState.valueOf(v.status()).isActive()
+                        : "BOOKED".equals(v.status()) && !started;
+                if (!allowed) throw invalidTransition(v.status(), reason.result.name());
+                if (reason == CancelReason.DID_NOT_COME && !started) {
+                    throw new ApiException(HttpStatus.CONFLICT, ErrorCode.INVALID_TRANSITION,
+                            "The visit has not started yet, so the patient can still come.");
                 }
             }
 
             @Override
             protected Cancelled apply(Target t, Instant now) {
                 VisitRow v = t.visit();
-                if ("CANCELLED_PATIENT".equals(v.status())) {
-                    return new Cancelled(v.id(), v.status(), vacancyOf(v.id()), false);
-                }
-                boolean late = !v.start().isAfter(now.plus(props.bookingCutoff()));
-                store.setVisitStatus(v.id(), "CANCELLED_PATIENT", reasonCode, now);
-                store.moveSlot(v.slotId(), Set.of("BOOKED"), late ? "AVAILABLE" : "RECOVERY");
+                String to = reason.result.name();
+                if (to.equals(v.status())) return new Cancelled(v.id(), to, vacancyOf(v.id()), false);
+                VisitCancelled.Freed freed = freed(reason, v, now);
+                store.setVisitStatus(v.id(), to, reason.name(), now);
+                store.moveSlot(v.slotId(), Set.of("BOOKED"), switch (freed) {
+                    case REFILL -> "RECOVERY";
+                    case LATE -> "AVAILABLE";
+                    case NONE -> reason.refill ? "AVAILABLE" : "BLOCKED"; // free again for whatever is left of it
+                });
                 audit.write(new DecisionEventWriter.Event(actor.clinicId(), actor.userId(), v.patientId(),
-                        "APPOINTMENT", v.id(), "VISIT_CANCELLED", "BOOKED", "CANCELLED_PATIENT", reasonCode,
-                        detail("late", late, "staffAssisted", actor.isAdmin())));
+                        "APPOINTMENT", v.id(), "VISIT_CANCELLED", v.status(), to, reason.name(),
+                        detail("late", freed == VisitCancelled.Freed.LATE, "staffAssisted", actor.isAdmin())));
                 revokeBoundReservations(actor, v.id(), null, now, "LINKED_VISIT_CANCELLED");
-                outbox.notify(actor.clinicId(), "BOOKING_CANCELLED", "APPOINTMENT", v.id(),
-                        "BOOKING_CANCELLED:" + v.id(), patientUser(v.patientId()),
-                        "Visit cancelled: " + v.referenceCode(),
-                        "Your visit with " + doctorName(v.doctorId()) + " on " + time.label(v.start())
-                                + " is cancelled.", "/visits/" + v.id(), null, null);
+                if (reason.tellPatient) {
+                    outbox.notify(actor.clinicId(), "BOOKING_CANCELLED", "APPOINTMENT", v.id(),
+                            "BOOKING_CANCELLED:" + v.id(), patientUser(v.patientId()),
+                            "Visit cancelled: " + v.referenceCode(),
+                            "Your visit with " + doctorName(v.doctorId()) + " on " + time.label(v.start())
+                                    + " is cancelled.", "/visits/" + v.id(), null, null);
+                }
                 events.publishEvent(new VisitCancelled(actor.clinicId(), v.id(), v.slotId(), v.patientId(),
-                        v.doctorId(), v.start(), v.end(), late, actor.userId()));
-                return new Cancelled(v.id(), "CANCELLED_PATIENT", vacancyOf(v.id()), late);
+                        v.doctorId(), v.start(), v.end(), freed, actor.userId()));
+                return new Cancelled(v.id(), to, vacancyOf(v.id()), freed == VisitCancelled.Freed.LATE);
             }
         }.run();
+    }
+
+    private VisitCancelled.Freed freed(CancelReason reason, VisitRow v, Instant now) {
+        if (!reason.refill || !v.start().isAfter(now)) return VisitCancelled.Freed.NONE;
+        // somebody at the desk decides who to ask, and can judge a short notice better than a rule
+        boolean late = props.recoveryMode() == CareRelayProperties.RecoveryMode.AUTOMATIC
+                && !v.start().isAfter(now.plus(props.bookingCutoff()));
+        return late ? VisitCancelled.Freed.LATE : VisitCancelled.Freed.REFILL;
     }
 
     private UUID vacancyOf(UUID visitId) {
@@ -616,6 +674,7 @@ public class BookingService {
         checkNoLiveReservation(prior.patientId());
         HoldTarget t = new HoldTarget(actor, prior.patientId(), slot, prior, caseId);
         checkPrior(t, slot);
+        slot = fit(slot, null, prior);
         checkNoOverlap(prior.patientId(), slot, prior.id());
         Instant expires = min(now.plus(props.proposalTtl()), slot.start().minus(props.bookingCutoff()));
         UUID id = insertReservation(slot, prior.patientId(), "PROPOSAL", prior.id(), caseId, actor.userId(), expires);
@@ -684,8 +743,8 @@ public class BookingService {
         if (!prior.patientId().equals(t.patientId()) || !prior.clinicId().equals(t.actor().clinicId())) {
             throw ApiException.notFound();
         }
-        if (!prior.doctorId().equals(slot.doctorId()) || prior.minutes() != slot.minutes()) {
-            throw ApiException.invalid("slotId", "a move must keep the same doctor and visit length");
+        if (!prior.doctorId().equals(slot.doctorId())) {
+            throw ApiException.invalid("slotId", "a move must keep the same doctor");
         }
         if (t.caseId() != null) {
             DisruptionCaseGuard guard = caseGuard.getIfAvailable();
@@ -772,8 +831,8 @@ public class BookingService {
                 v.referenceCode());
     }
 
-    UUID patientUser(UUID patientId) {
-        return jdbc.sql("SELECT user_id FROM patient WHERE id = ?").param(patientId).query(UUID.class).single();
+    private UUID patientUser(UUID patientId) {
+        return store.patientUser(patientId);
     }
 
     String doctorName(UUID doctorId) {

@@ -34,17 +34,18 @@ public class BoardQueryService {
     }
 
     public record VisitCell(UUID id, String patientAlias, UUID patientId, String status, int version,
-                            String referenceCode, String bookingChannel, String purpose) {}
+                            String referenceCode, String bookingChannel, String purpose, String outcomeCode) {}
 
     public record ReservationCell(UUID id, String kind, String patientAlias, OffsetDateTime expiresAt, UUID offerId,
                                   String channel) {}
 
     public record VacancyCell(UUID id, String status, String cause, OffsetDateTime reviewDueAt) {}
 
+    /** {@code visit} is the visit that has this time, or else the last one that was cancelled in it. */
     public record BoardItem(UUID slotId, OffsetDateTime startAt, OffsetDateTime endAt, String slotStatus,
                             VisitCell visit, ReservationCell reservation, VacancyCell vacancy, List<String> flags) {}
 
-    public record DoctorDay(UUID doctorId, String doctorName, List<BoardItem> items) {}
+    public record DoctorDay(UUID doctorId, String doctorName, String specialty, List<BoardItem> items) {}
 
     public record Board(LocalDate date, List<DoctorDay> doctors, int openTasks, int openCases, int reviewVacancies,
                         int activeHolds, OffsetDateTime serverNow) {}
@@ -59,12 +60,13 @@ public class BoardQueryService {
         if (!actor.isAdmin()) throw ApiException.forbidden();
         LocalDate day = date == null ? time.today() : date;
         List<DoctorDay> days = new ArrayList<>();
-        var doctors = jdbc.sql("SELECT id, display_name FROM doctor WHERE clinic_id = ? AND active"
-                        + (doctorId != null ? " AND id = ?" : "") + " ORDER BY display_name")
+        var doctors = jdbc.sql("SELECT d.id, d.display_name, s.name FROM doctor d LEFT JOIN specialty s ON s.id = d.specialty_id "
+                        + "WHERE d.clinic_id = ? AND d.active" + (doctorId != null ? " AND d.id = ?" : "")
+                        + " ORDER BY s.name NULLS FIRST, d.display_name")
                 .params(doctorId != null ? new Object[] {actor.clinicId(), doctorId} : new Object[] {actor.clinicId()})
-                .query((rs, n) -> new Object[] {rs.getObject(1, UUID.class), rs.getString(2)}).list();
+                .query((rs, n) -> new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)}).list();
         for (Object[] d : doctors) {
-            days.add(new DoctorDay((UUID) d[0], (String) d[1], items(actor.clinicId(), (UUID) d[0], day)));
+            days.add(new DoctorDay((UUID) d[0], (String) d[1], (String) d[2], items(actor.clinicId(), (UUID) d[0], day)));
         }
         Instant now = time.now();
         int tasks = count("SELECT count(*) FROM call_task WHERE clinic_id = ? AND status = 'OPEN'", actor.clinicId());
@@ -92,6 +94,7 @@ public class BoardQueryService {
             if (b.visit() == null) continue;
             List<String> flags = new ArrayList<>(b.flags());
             String s = b.visit().status();
+            if (VisitState.valueOf(s).wasCancelled()) continue; // a doctor sees who is coming, not who is not
             if (!nextMarked && ("BOOKED".equals(s) || "CHECKED_IN".equals(s)) && b.endAt().toInstant().isAfter(now)) {
                 flags.add("NEXT");
                 nextMarked = true;
@@ -109,11 +112,11 @@ public class BoardQueryService {
                 SELECT s.id, s.start_at, s.end_at, s.status,
                   a.id, p.display_name, a.patient_id, a.status, a.version, a.reference_code, a.booking_channel,
                   r.id, r.kind, rp.display_name, r.expires_at, o.id, o.channel,
-                  v.id, v.status, v.cause, v.review_due_at, a.purpose
+                  v.id, v.status, v.cause, v.review_due_at, a.purpose, a.outcome_code
                 FROM slot s
                 LEFT JOIN LATERAL (
-                  SELECT * FROM appointment x WHERE x.slot_id = s.id AND x.status NOT IN ('CANCELLED_PATIENT','MOVED')
-                  ORDER BY x.created_at DESC LIMIT 1) a ON true
+                  SELECT * FROM appointment x WHERE x.slot_id = s.id AND x.status <> 'MOVED'
+                  ORDER BY (x.status IN ('BOOKED','CHECKED_IN','IN_PROGRESS','COMPLETED')) DESC, x.created_at DESC LIMIT 1) a ON true
                 LEFT JOIN patient p ON p.id = a.patient_id
                 LEFT JOIN reservation r ON r.slot_id = s.id AND r.state = 'ACTIVE'
                 LEFT JOIN patient rp ON rp.id = r.patient_id
@@ -133,7 +136,7 @@ public class BoardQueryService {
         Instant end = rs.getTimestamp(3).toInstant();
         VisitCell visit = rs.getObject(5) == null ? null : new VisitCell(rs.getObject(5, UUID.class),
                 rs.getString(6), rs.getObject(7, UUID.class), rs.getString(8), rs.getInt(9), rs.getString(10),
-                rs.getString(11), rs.getString(22));
+                rs.getString(11), rs.getString(22), rs.getString(23));
         ReservationCell resv = rs.getObject(12) == null ? null : new ReservationCell(rs.getObject(12, UUID.class),
                 rs.getString(13), rs.getString(14), time.local(rs.getTimestamp(15).toInstant()),
                 rs.getObject(16, UUID.class), rs.getString(17));

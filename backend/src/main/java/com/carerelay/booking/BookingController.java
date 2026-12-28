@@ -38,7 +38,7 @@ public class BookingController {
         this.idempotency = idempotency;
     }
 
-    public record HoldBody(@NotNull UUID slotId, UUID priorVisitId, UUID patientId, UUID caseId) {}
+    public record HoldBody(@NotNull UUID slotId, UUID priorVisitId, UUID patientId, UUID caseId, Integer minutes) {}
 
     @PostMapping("/holds")
     @PreAuthorize("hasAnyRole('PATIENT','ADMIN')")
@@ -47,7 +47,7 @@ public class BookingController {
         return idempotency.execute(actor, "POST /holds", key, body.slotId(), body, () -> ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(booking.hold(actor, new BookingService.HoldRequest(body.slotId(), body.priorVisitId(),
-                        body.patientId(), body.caseId()))));
+                        body.patientId(), body.caseId(), body.minutes(), false))));
     }
 
     @GetMapping("/holds/{id}")

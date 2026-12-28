@@ -9,9 +9,9 @@ import { Empty, ErrorNote, Loading, PageHeader } from '../../components/ui';
 import { shortWhen } from '../../time/ist';
 import { tokens } from '../../theme';
 import { messageWord } from '../../words';
-import { DeskTabs } from './Board';
+import { DeskTabs } from './DeskTabs';
 
-const BUTTON: Record<string, string> = { ACCEPT: 'Accept', DECLINE: 'No thanks', CALL_ME: 'Call me' };
+const BUTTON: Record<string, string> = { ACCEPT: 'Yes, I can come', DECLINE: 'No, I cannot', CALL_ME: 'Call me' };
 
 /**
  * /admin/whatsapp: what each patient was told and what they answered. In the simulation nothing leaves CareRelay, and

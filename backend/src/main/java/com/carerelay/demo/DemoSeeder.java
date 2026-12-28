@@ -30,9 +30,11 @@ public class DemoSeeder implements ApplicationRunner {
     private final TransactionTemplate tx;
     private final SlotGenerationJob generation;
     private final DemoHistory history;
+    private final DemoDay day;
 
     public DemoSeeder(JdbcClient jdbc, PasswordEncoder encoder, CareRelayProperties props, TransactionTemplate tx,
-                      SlotGenerationJob generation, DemoHistory history) {
+                      SlotGenerationJob generation, DemoHistory history, DemoDay day) {
+        this.day = day;
         this.history = history;
         this.jdbc = jdbc;
         this.encoder = encoder;
@@ -48,34 +50,51 @@ public class DemoSeeder implements ApplicationRunner {
             throw new IllegalStateException(
                     "Set CARERELAY_DEMO_PASSWORD (8+ characters) before starting with the demo profile.");
         }
+        // the demo clinic of earlier versions is the same place under a new name
+        jdbc.sql("UPDATE clinic SET name = ? WHERE name = 'CareRelay Demo Clinic' AND is_demo").param(props.defaultClinicName()).update();
         boolean clinic = jdbc.sql("SELECT count(*) FROM clinic WHERE name = ?").param(props.defaultClinicName())
                 .query(Long.class).single() > 0;
-        // checked apart from the clinic, so a demo database from before the clinic-first version is brought up to date
+        // checked apart from the clinic, so a demo database of an earlier version is brought up to date
         boolean platform = jdbc.sql("SELECT count(*) FROM user_account WHERE email = ?").param(PLATFORM_ADMIN)
                 .query(Long.class).single() > 0;
-        if (clinic && platform) {
+        boolean hospital = jdbc.sql("SELECT count(*) FROM clinic WHERE name = ? AND kind = 'MULTI_SPECIALTY'")
+                .param(props.defaultClinicName()).query(Long.class).single() > 0;
+        if (clinic && platform && hospital) {
             log.info("Demo data already present; seed skipped");
             return;
         }
         tx.executeWithoutResult(s -> {
             if (!clinic) seed(password);
-            seedPlatform(password);
+            UUID main = id("SELECT id FROM clinic WHERE name = ? ORDER BY created_at LIMIT 1", props.defaultClinicName());
+            if (!hospital) seedHospital(main, password);
+            if (!platform) seedPlatform(main, password);
+            if (!hospital) day.past(main);
         });
         generation.runAll();
-        log.info("Demo seeded: platform admin '{}', hospital administrator 'reception', doctors 'rao' and 'iyer', "
+        if (!hospital) day.ahead(id("SELECT id FROM clinic WHERE name = ? ORDER BY created_at LIMIT 1", props.defaultClinicName()));
+        log.info("Demo seeded: platform admin '{}', hospital administrator 'reception', doctors 'rao', 'iyer', 'menon', 'bose' and 'thomas', "
                 + "patients P001-P100", PLATFORM_ADMIN);
     }
 
     static final String PLATFORM_ADMIN = "platform@carerelay.example";
 
-    /** The clinic-first part: a platform administrator, more clinics to find, known patients and an open request. */
-    private void seedPlatform(String password) {
+    /** Four specialties, five doctors, and patients with names and WhatsApp numbers. */
+    private void seedHospital(UUID main, String password) {
         String hash = encoder.encode(password);
-        id("INSERT INTO user_account (login, email, password_hash, role) VALUES (?, ?, ?, 'PLATFORM_ADMIN') RETURNING id",
-                PLATFORM_ADMIN, PLATFORM_ADMIN, hash);
-        UUID main = id("SELECT id FROM clinic WHERE name = ? ORDER BY created_at LIMIT 1", props.defaultClinicName());
-        jdbc.sql("UPDATE clinic SET registration_number = 'DEMO-0001', address_line = '1 Demo Road', city = 'Pune', "
-                + "phone = '020 5550 0101' WHERE id = ?").param(main).update();
+        jdbc.sql("UPDATE clinic SET kind = 'MULTI_SPECIALTY', registration_number = 'DEMO-0001', address_line = '12 Garden Road', "
+                + "city = 'Pune', phone = '020 5550 0101' WHERE id = ?").param(main).update();
+        jdbc.sql("UPDATE user_account SET full_name = 'Anita Desai' WHERE clinic_id = ? AND login = 'reception'").param(main).update();
+        UUID general = id("SELECT id FROM specialty WHERE clinic_id = ? AND name = 'General Medicine'", main);
+        UUID ortho = id("INSERT INTO specialty (clinic_id, name) VALUES (?, 'Orthopedics') RETURNING id", main);
+        UUID children = id("INSERT INTO specialty (clinic_id, name) VALUES (?, 'Pediatrics') RETURNING id", main);
+        UUID first = id("SELECT id FROM location WHERE clinic_id = ? ORDER BY created_at, name LIMIT 1", main);
+        UUID second = id("INSERT INTO location (clinic_id, name, address_line) VALUES (?, 'Clinic B', ?) RETURNING id", main,
+                "12 Garden Road, first floor (fictional)");
+        doctor(main, "menon", "Dr Menon", general, first, hash);
+        doctor(main, "bose", "Dr Bose", ortho, second, hash);
+        doctor(main, "thomas", "Dr Thomas", children, second, hash);
+        jdbc.sql("UPDATE doctor SET registration_number = 'MMC-' || (20140 + ascii(substr(display_name, 4, 1))) WHERE clinic_id = ?")
+                .param(main).update();
         linkSpecialties();
         for (int i = 0; i < NAMES.length; i++) {
             // +91 55500... is not a mobile range, so these numbers belong to nobody
@@ -84,19 +103,32 @@ public class DemoSeeder implements ApplicationRunner {
                       whatsapp_consent_by = user_id, default_channel = 'WHATSAPP' WHERE clinic_id = ? AND alias = ?""")
                     .params(NAMES[i], "+9155500001%02d".formatted(i + 1), main, "P%03d".formatted(i + 1)).update();
         }
+    }
+
+    /** The clinic-first part: a platform administrator, more clinics to find, and open requests. */
+    private void seedPlatform(UUID main, String password) {
+        String hash = encoder.encode(password);
+        id("INSERT INTO user_account (login, email, password_hash, role) VALUES (?, ?, ?, 'PLATFORM_ADMIN') RETURNING id",
+                PLATFORM_ADMIN, PLATFORM_ADMIN, hash);
         history.seed(main);
         clinic(hash, "Sunrise Hospital", "HOSPITAL", "DEMO-0002", "14 River Lane", "Pune", "020 5550 0102", "sunrise",
                 new String[][] {{"Dr Kulkarni", "Orthopedics"}, {"Dr Fernandes", "Cardiology"}, {"Dr Bose", "Pediatrics"}});
         clinic(hash, "Green Leaf Skin Clinic", "CLINIC", "DEMO-0003", "7 Garden Street", "Mumbai", "022 5550 0103",
                 "greenleaf", new String[][] {{"Dr Mehta", "Dermatology"}});
-        request("Lakeview Children's Clinic", "CLINIC", "DEMO-0104", "3 Lake Road", "Nashik", "Pediatrics", "Meera Joshi",
-                "meera@lakeview.example", "+915550000204");
-        request("City Bone and Joint Centre", "HOSPITAL", "DEMO-0105", "88 Station Road", "Nagpur", "Orthopedics",
-                "Arjun Nair", "arjun@citybone.example", "+915550000205");
+        request("Hillside Hospital", "MULTI_SPECIALTY", "DEMO-0106", "5 Hill Road", "Pune", "Meena Kapoor", "meena@hillside.example",
+                "+915550000206", new String[][] {{"Dr Anand", "MMC-31021", "General Medicine"}, {"Dr Pinto", "MMC-31044", "Orthopedics"},
+                    {"Dr Saxena", "MMC-31077", "Orthopedics"}, {"Dr Varma", "MMC-31090", "Pediatrics"}});
+        request("Lakeview Children's Clinic", "CLINIC", "DEMO-0104", "3 Lake Road", "Nashik", "Meera Joshi", "meera@lakeview.example",
+                "+915550000204", new String[][] {{"Dr Joshi", "MMC-32010", "Pediatrics"}});
+        request("City Bone and Joint Centre", "HOSPITAL", "DEMO-0105", "88 Station Road", "Nagpur", "Arjun Nair", "arjun@citybone.example",
+                "+915550000205", new String[][] {{"Dr Nair", "MMC-33001", "Orthopedics"}, {"Dr Kapse", "MMC-33002", "Orthopedics"}});
     }
 
     private static final String[] NAMES = {"Asha Patil", "Rohan Deshmukh", "Farida Khan", "Vikram Shah", "Neha Kulkarni",
-        "Joseph D'Souza", "Lakshmi Iyer", "Imran Sheikh", "Pooja Rane", "Suresh Menon", "Kavita Joshi", "Dev Malhotra"};
+        "Joseph D'Souza", "Lakshmi Iyer", "Imran Sheikh", "Pooja Rane", "Suresh Menon", "Kavita Joshi", "Dev Malhotra",
+        "Meera Nambiar", "Arun Pillai", "Sana Qureshi", "Harish Rao", "Leela Thomas", "Omkar Sawant", "Priya Bhatt", "Zubin Mistry",
+        "Anjali Ghosh", "Kabir Singh", "Tara Wagle", "Naveen Reddy", "Shalini Gupta", "Yusuf Ansari", "Ritu Chawla", "Ganesh More",
+        "Hema Shinde", "Peter Fernandes"};
 
     private void clinic(String hash, String name, String kind, String registration, String address, String city,
                         String phone, String domain, String[][] doctors) {
@@ -121,14 +153,21 @@ public class DemoSeeder implements ApplicationRunner {
                 + "WHERE lower(g.name) = lower(s.name) AND s.catalogue_id IS NULL").update();
     }
 
-    private void request(String name, String kind, String registration, String address, String city, String specialty,
-                         String admin, String email, String whatsapp) {
-        jdbc.sql("""
+    /** @param doctors name, registration number and specialty of each */
+    private void request(String name, String kind, String registration, String address, String city, String admin, String email,
+                         String whatsapp, String[][] doctors) {
+        UUID request = id("""
                 INSERT INTO clinic_request (kind, name, registration_number, address_line, city, phone, specialty_ids,
                   admin_name, admin_email, admin_whatsapp, link_hash, link_expires_at, created_at, updated_at)
-                SELECT ?, ?, ?, ?, ?, '0253 5550 104', ARRAY[g.id], ?, ?, ?, encode(sha256(gen_random_uuid()::text::bytea), 'hex'),
-                  now() + interval '30 days', now(), now() FROM specialty_catalogue g WHERE g.name = ?""")
-                .params(kind, name, registration, address, city, admin, email, whatsapp, specialty).update();
+                VALUES (?, ?, ?, ?, ?, '0253 5550 104', '{}', ?, ?, ?, encode(sha256(gen_random_uuid()::text::bytea), 'hex'),
+                  now() + interval '30 days', now(), now()) RETURNING id""",
+                kind, name, registration, address, city, admin, email, whatsapp);
+        for (String[] d : doctors) {
+            jdbc.sql("""
+                    UPDATE clinic_request r SET specialty_ids = CASE WHEN g.id = ANY (specialty_ids) THEN specialty_ids ELSE specialty_ids || g.id END,
+                      doctors = doctors || jsonb_build_object('name', CAST(? AS text), 'registrationNumber', CAST(? AS text), 'specialtyId', g.id)
+                    FROM specialty_catalogue g WHERE g.name = ? AND r.id = ?""").params(d[0], d[1], d[2], request).update();
+        }
     }
 
     private void seed(String password) {

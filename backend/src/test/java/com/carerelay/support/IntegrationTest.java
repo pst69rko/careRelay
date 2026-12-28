@@ -36,7 +36,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(properties = {"carerelay.generator-cron=-", "spring.main.lazy-initialization=false",
         "carerelay.workers-enabled=false", "carerelay.whatsapp.app-secret=" + IntegrationTest.APP_SECRET,
         "carerelay.whatsapp.verify-token=verify-me", "carerelay.rate-limits.public-writes-per-hour=10000",
-        "carerelay.rate-limits.public-reads-per-minute=10000"})
+        "carerelay.rate-limits.public-reads-per-minute=10000",
+        // the engine tests watch it choose by itself; T15 covers the default, where the administrator chooses
+        "carerelay.recovery-mode=AUTOMATIC"})
 @AutoConfigureMockMvc
 @Import(IntegrationTest.Config.class)
 public abstract class IntegrationTest {

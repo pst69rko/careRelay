@@ -85,13 +85,17 @@ A study guide: each concept, one line on what it is, and where to see it in Care
 | Pure functional core (testable rules) | `SlotGenerator`, `RecoveryEngine`, `PolicySimulator` |
 | Sealed interfaces, records and pattern matching (Java 21) | `Deadline`, `NextStep`, `Outcome`; `switch` with record patterns in `RecoveryCoordinator` |
 | Feature flag, both positions tested | `carerelay.features.patient-app` ([ADR 0013](adr/0013-patient-app-switch.md)) |
+| Correlated subquery instead of a loop | `SlotSearchService`: free starts whose neighbours fill the asked length ([ADR 0014](adr/0014-longer-visits-by-joining-times.md)) |
+| Partial unique index as a business rule | `offer_one_answer_per_patient` in `V7__hospital.sql` |
+| Content sniffing instead of trusting a file name | `FileKind` ([ADR 0016](adr/0016-reports-in-the-database.md)) |
+| JSON documents beside relational data | `clinic_request.doctors` (`jsonb`), copied into rows on approval |
 | Architecture Decision Records | [adr/](adr/) |
 
 ## Testing and operations
 
 | Concept | Where |
 |---|---|
-| Test pyramid: pure unit tests, Testcontainers integration tests, MockMvc API tests | `RecoveryEngineTest` (D/F/R tables), `PolicySimulatorTest`, `T01`-`T14` |
+| Test pyramid: pure unit tests, Testcontainers integration tests, MockMvc API tests | `RecoveryEngineTest` (D/F/R tables), `PolicySimulatorTest`, `T01`-`T17` |
 | Architecture tests | `ArchitectureTest` (ArchUnit), `ModularityTest` (Spring Modulith) |
 | Controllable time in tests and demo | `MutableClock` (tests), `OffsetClock` + `/demo/clock` (demo profile) |
 | Frontend tests with mocked API | Vitest + MSW |

@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { Link as RouterLink, Outlet, useNavigate, useSearchParams } from 'react-router';
+import { Link as RouterLink, Navigate, Outlet, useNavigate, useSearchParams } from 'react-router';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { api, ApiError } from '../api/client';
@@ -7,13 +6,13 @@ import type { DayCount, Doctor, Hold, PatientRecord, SlotItem, SlotPage, Special
 import { useAction } from '../api/useAction';
 import { useMe } from '../auth/useMe';
 import { DateField } from '../components/Calendar';
-import { ErrorNote, Loading, PageHeader, Pick, TimePill, errorText } from '../components/ui';
+import { ErrorNote, Loading, LengthPick, PageHeader, Pick, TimePill, errorText } from '../components/ui';
 import { dayLabel, timeIst, dayAt } from '../time/ist';
 import { tokens } from '../theme';
-import { BookPanel } from './admin/BookPanel';
+import { LENGTHS, lengthWord, lengthsFor } from '../words';
 
 /**
- * /find (F12, F13): one day of free times, grouped by doctor. The page opens on the first day that has a free time;
+ * /find (F12, F13): the visit length first, then one day of free times that fit it, grouped by doctor. The page opens on the first day that has a free time;
  * the pop-up calendar shows how many each day has. Choosing a time holds it and opens the confirmation on top.
  */
 export function Find() {
@@ -26,28 +25,37 @@ export function Find() {
   const { data: me } = useMe();
   const isAdmin = me?.role === 'ADMIN';
   const navigate = useNavigate();
-  const [picked, setPicked] = useState<SlotItem | null>(null);
   const moveOrCase = !!moveFrom || !!caseId;
   const given = useQuery({ queryKey: ['record', givenPatient], queryFn: () => api<PatientRecord>(`/patients/${givenPatient}/record`), enabled: isAdmin && !!givenPatient });
   const patient = given.data?.patient;
 
-  const filter = new URLSearchParams();
-  if (specialtyId) filter.set('specialtyId', specialtyId);
-  if (doctorId) filter.set('doctorId', doctorId);
+  const moving = useQuery({ queryKey: ['visit', moveFrom], queryFn: () => api<VisitDetail>(`/appointments/${moveFrom}`), enabled: !!moveFrom });
+  const old = moving.data?.visit;
+
   const specialties = useQuery({ queryKey: ['specialties'], queryFn: () => api<Specialty[]>('/specialties') });
   const doctors = useQuery({
     queryKey: ['doctors', specialtyId],
     queryFn: () => api<Doctor[]>('/doctors' + (specialtyId ? `?specialtyId=${specialtyId}` : '')),
   });
+  // The length comes first, because it decides which times fit. A visit that moves keeps the length it has.
+  const base = doctors.data?.find((d) => d.id === doctorId)?.defaultDurationMinutes;
+  const lengths = base ? lengthsFor(base) : LENGTHS;
+  const asked = Number(params.get('minutes'));
+  const minutes = old?.durationMinutes ?? (lengths.includes(asked) ? asked : lengths[0]);
+  const settled = (!moveFrom || !!old) && (!doctorId || doctors.isSuccess);
+  const filter = new URLSearchParams({ minutes: String(minutes) });
+  if (specialtyId) filter.set('specialtyId', specialtyId);
+  if (doctorId) filter.set('doctorId', doctorId);
   const days = useQuery({
-    queryKey: ['slots', 'days', { specialtyId, doctorId }],
+    queryKey: ['slots', 'days', { specialtyId, doctorId, minutes }],
+    enabled: settled,
     queryFn: () => api<DayCount[]>('/slots/days?' + filter.toString()),
   });
   const date = params.get('date') || days.data?.[0]?.date || '';
   const slots = useInfiniteQuery({
-    queryKey: ['slots', { specialtyId, doctorId, date }],
+    queryKey: ['slots', { specialtyId, doctorId, date, minutes }],
     initialPageParam: '',
-    enabled: !!date,
+    enabled: settled && !!date,
     queryFn: ({ pageParam }) => {
       const q = new URLSearchParams(filter);
       q.set('date', date);
@@ -56,14 +64,13 @@ export function Find() {
     },
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
-  const moving = useQuery({ queryKey: ['visit', moveFrom], queryFn: () => api<VisitDetail>(`/appointments/${moveFrom}`), enabled: !!moveFrom });
 
   const hold = useAction<Hold>({
     invalidate: [['slots']],
     onSuccess: (h) => navigate(`/find/hold/${h.holdId}?${params.toString()}`),
   });
   const pick = (slotId: string) => hold.mutate(
-    { path: '/holds', json: { slotId, priorVisitId: moveFrom || undefined, caseId: caseId || undefined,
+    { path: '/holds', json: { slotId, minutes, priorVisitId: moveFrom || undefined, caseId: caseId || undefined,
       patientId: isAdmin ? givenPatient : undefined } },
     { onError: () => { slots.refetch(); days.refetch(); } });
 
@@ -83,13 +90,17 @@ export function Find() {
   const free = new Map(days.data?.map((d) => [d.date, d.free]));
   const nextDay = days.data?.find((d) => d.date > date)?.date;
   const none = (slots.isSuccess && items.length === 0) || (days.isSuccess && !date);
-  const old = moving.data?.visit;
   const joinPath = `/waitlist/new?doctorId=${doctorId}${moveFrom ? `&originalVisitId=${moveFrom}` : ''}${isAdmin && givenPatient ? `&patientId=${givenPatient}` : ''}`;
+
+  // An administrator books on the Bookings page; this page is where they find a new time for somebody.
+  if (isAdmin && !moveOrCase) return <Navigate to={`/admin/bookings?${new URLSearchParams([...params].filter(([k]) => k === 'patientId' || k === 'doctorId'))}`} replace />;
 
   return (
     <>
-      <PageHeader title={moveFrom ? (isAdmin ? 'Find a new time' : 'Move your visit') : isAdmin ? (patient ? `Book for ${patient.alias}` : 'Book for a patient') : 'Find a time'}
+      <PageHeader title={isAdmin ? (patient ? `Find a new time for ${patient.alias}` : 'Find a new time') : moveFrom ? 'Move your visit' : 'Find a time'}
         intro={old && `${isAdmin ? `${old.patientAlias} was booked for` : 'Your visit on'} ${dayAt(old.startAt)}${isAdmin ? '. That visit' : ''} stays booked until you confirm the new one.`} />
+      {moveFrom ? old && <Typography color="textSecondary" sx={{ mb: 3 }}>Only times that fit {lengthWord(minutes)} are shown.</Typography>
+        : <Box sx={{ mb: 4 }}><LengthPick value={minutes} options={lengths} onChange={(n) => setFilter('minutes', String(n))} /></Box>}
       <Box component="section" role="search" aria-label="Filter times" sx={{ bgcolor: tokens.paper, borderRadius: { xs: '24px', sm: '32px' },
         px: { xs: 3, sm: 4 }, py: 1.75, display: 'grid', columnGap: 5, rowGap: 0.5, gridTemplateColumns: { sm: 'repeat(auto-fit, minmax(200px, 1fr))' } }}>
         {!moveFrom && <Pick bare label="Specialty" value={specialtyId} onChange={(v) => setFilter('specialtyId', v)}
@@ -109,7 +120,7 @@ export function Find() {
                 : errorText(hold.error, 'Could not hold that time.')}
           </Alert>
         )}
-        <ErrorNote error={slots.error ?? days.error} onRetry={() => (days.isError ? days.refetch() : slots.refetch())} />
+        <ErrorNote error={moving.error ?? slots.error ?? days.error} onRetry={() => (moving.isError ? moving.refetch() : days.isError ? days.refetch() : slots.refetch())} />
         {(slots.isLoading || days.isLoading) && <Loading label="Loading times" />}
 
         {items.length > 0 && (
@@ -119,11 +130,11 @@ export function Find() {
               <Box key={list[0].doctorId} sx={{ display: 'flex', flexWrap: 'wrap', gap: '16px 48px', py: 4, borderBottom: `1px solid ${tokens.line}` }}>
                 <Box sx={{ flex: '1 1 240px' }}>
                   <Typography variant="h3" sx={{ fontSize: 24 }}>{list[0].doctorName}</Typography>
-                  <Typography color="textSecondary">{list[0].specialty}, {list[0].durationMinutes} minutes</Typography>
+                  <Typography color="textSecondary">{[list[0].specialty, list[0].location].filter(Boolean).join(', ')}</Typography>
                 </Box>
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, flex: '3 1 480px', minWidth: 0 }}>
                   {list.map((s) => (
-                    <TimePill key={s.id} time={timeIst(s.startAt)} disabled={hold.isPending || (isAdmin && !!givenPatient && !patient)} onClick={() => (isAdmin && !moveOrCase ? setPicked(s) : pick(s.id))}
+                    <TimePill key={s.id} time={timeIst(s.startAt)} disabled={hold.isPending || (isAdmin && !!givenPatient && !patient)} onClick={() => pick(s.id)}
                       label={`${timeIst(s.startAt)} IST with ${s.doctorName}, ${s.durationMinutes} minutes, ${s.location}`} />
                   ))}
                 </Box>
@@ -154,8 +165,6 @@ export function Find() {
         )}
       </Box>
       <Outlet />
-      {picked && <BookPanel key={picked.id} slotId={picked.id} startAt={picked.startAt} doctorName={picked.doctorName} patient={patient} onClose={() => setPicked(null)}
-        onBooked={() => navigate(patient ? `/admin/patients/${patient.id}` : `/admin/board?date=${date}`)} />}
     </>
   );
 }

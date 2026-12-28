@@ -5,8 +5,8 @@ import { api } from '../../api/client';
 import type { Booked, Hold } from '../../api/types';
 import { useAction } from '../../api/useAction';
 import { useMe } from '../../auth/useMe';
-import { Dial, ErrorNote, Loading, errorText, useSecondsLeft } from '../../components/ui';
-import { dayAt, whenIst } from '../../time/ist';
+import { Countdown, ErrorNote, Loading, errorText, useSecondsLeft } from '../../components/ui';
+import { dayAt, istDate, timeIst, whenIst } from '../../time/ist';
 import { tokens } from '../../theme';
 
 const HOLD_SECONDS = 300;
@@ -32,7 +32,7 @@ export function HoldReview() {
   const booked = confirm.data ?? (h?.state === 'CONSUMED' ? h : null);
   const reference = confirm.data?.referenceCode;
   const active = h?.state === 'ACTIVE' && left > 0;
-  const done = () => navigate(staff ? (h?.caseId ? '/admin/cases' : '/admin/board') : '/visits');
+  const done = () => navigate(staff ? (h?.caseId ? '/admin/cases' : `/admin/board?date=${h ? istDate(h.startAt) : ''}`) : '/visits');
   const giveUp = () => {
     if (booked) return done();
     if (active) release.mutate({ path: `/holds/${h.holdId}`, method: 'DELETE' });
@@ -60,9 +60,9 @@ export function HoldReview() {
 
       {h && !booked && active && (
         <>
-          <Dial until={h.expiresAt} total={HOLD_SECONDS} caption={staff ? `held for ${h.patientAlias}` : 'held for you'} />
+          <Countdown until={h.expiresAt} total={HOLD_SECONDS} caption={staff ? `held for ${h.patientAlias}` : 'held for you'} />
           <Typography variant="h2" id="hold-title" sx={{ fontSize: { xs: 28, sm: 34 }, mt: 2.5 }}>{whenIst(h.startAt)}</Typography>
-          <Typography color="textSecondary" sx={{ mt: 1 }}>{h.doctorName}{staff && ` for ${h.patientAlias}`}, {h.location}</Typography>
+          <Typography color="textSecondary" sx={{ mt: 1 }}>{h.doctorName}{staff && ` for ${h.patientAlias}`}, {h.location}, {timeIst(h.startAt)} to {timeIst(h.endAt)}</Typography>
           {h.currentVisit && <Typography color="textSecondary" sx={{ mt: 1 }}>This replaces {dayAt(h.currentVisit.startAt)}.</Typography>}
           {confirm.isError && <Alert severity="error" sx={{ mt: 2, textAlign: 'left' }}>{errorText(confirm.error)}</Alert>}
           <Stack sx={{ mt: 3.5, gap: 0.5 }}>

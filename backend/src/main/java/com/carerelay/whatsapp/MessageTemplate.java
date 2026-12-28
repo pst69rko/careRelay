@@ -14,12 +14,14 @@ enum MessageTemplate {
             + "The old time is released."),
     VISIT_CANCELLED("Hello from {{1}}. Your visit with {{2}} on {{3}} is cancelled. Reference {{4}}. "
             + "To book again, please call the clinic."),
-    VISIT_REMINDER("Reminder from {{1}}. You have a visit with {{2}} on {{3}} at {{4}}. Reference {{5}}. "
+    VISIT_REMINDER("Reminder from {{1}}. Your visit with {{2}} is in one hour: {{3}} at {{4}}. Reference {{5}}. "
             + "If you cannot come, please call the clinic."),
+    VISIT_COMPLETED("Hello from {{1}}. Your visit with {{2}} is completed. Thank you for coming. "
+            + "If you need another visit, please call us."),
     VISIT_NEEDS_NEW_TIME("Hello from {{1}}. {{2}} cannot see you on {{3}}. We are sorry. "
             + "The clinic will contact you with another time."),
-    TIME_OFFERED("Hello from {{1}}. You asked for a visit with {{2}}. A time is free: {{3}}. "
-            + "Please answer by {{4}} to take it. Any visit you already have stays until you accept.",
+    TIME_OFFERED("Hello from {{1}}. You are on the waiting list, and a time with {{2}} is free: {{3}}. Can you come? "
+            + "Please answer by {{4}}. Any visit you already have stays until you accept.",
             Button.ACCEPT, Button.DECLINE),
     OFFER_ENDED("Hello from {{1}}. The time with {{2}} on {{3}} is no longer available. "
             + "You are still on the waiting list, and any visit you have is unchanged."),
@@ -46,7 +48,7 @@ enum MessageTemplate {
     }
 
     enum Button {
-        ACCEPT("Accept"), DECLINE("No thanks"), CALL_ME("Call me");
+        ACCEPT("Yes, I can come"), DECLINE("No, I cannot"), CALL_ME("Call me");
 
         final String label;
 

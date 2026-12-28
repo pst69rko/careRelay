@@ -7,18 +7,13 @@ import { useAction } from '../../api/useAction';
 import { DateField } from '../../components/Calendar';
 import { say } from '../../components/toast';
 import { Empty, ErrorNote, Hero, Loading, PageHeader, Row, Rows, Status, display, onPine } from '../../components/ui';
-import { dayLabel, timeIst, todayIst } from '../../time/ist';
+import { dayLabel, serverNow, timeIst, todayIst } from '../../time/ist';
 import { tokens } from '../../theme';
-import { visitWord } from '../../words';
+import { isActive, visitWord } from '../../words';
 import { PatientHistory } from './PatientHistory';
 
 type Item = Roster['items'][number];
-const NEXT_STEP: Record<string, { label: string; to: string; done: string }> = {
-  CHECKED_IN: { label: 'Start visit', to: 'IN_PROGRESS', done: 'Visit started.' },
-  IN_PROGRESS: { label: 'Complete visit', to: 'COMPLETED', done: 'Visit completed.' },
-};
-
-/** /doctor/today (F31-F33): who to see now, then the rest of the day. The front desk checks patients in. */
+/** /doctor/today (F31-F33): who to see now, then the rest of the day. Three statuses, one step: completed. */
 export function DoctorToday() {
   const [date, setDate] = useState(todayIst());
   const [open, setOpen] = useState<Item | null>(null);
@@ -26,18 +21,15 @@ export function DoctorToday() {
   const move = useAction({ invalidate: [['roster']] });
   const items = roster.data?.items ?? [];
   const isToday = date === todayIst();
-  const now = isToday ? items.find((r) => r.status === 'IN_PROGRESS') ?? items.find((r) => r.status === 'CHECKED_IN') ?? items.find((r) => r.flags.includes('NEXT')) : undefined;
-  const missing = items.filter((r) => r.flags.includes('OUTCOME_UNKNOWN')).length;
-  const step = (r: Item) => {
-    const s = NEXT_STEP[r.status];
-    move.mutate({ path: `/appointments/${r.appointmentId}/transition`, json: { targetState: s.to, version: r.version } }, { onSuccess: () => say(s.done) });
-  };
+  const started = (r: Item) => new Date(r.startAt) <= serverNow();
+  const now = isToday ? items.find((r) => isActive(r.status) && new Date(r.endAt) > serverNow()) : undefined;
+  const complete = (r: Item) => move.mutate({ path: `/appointments/${r.appointmentId}/transition`, json: { targetState: 'COMPLETED', version: r.version } },
+    { onSuccess: () => say('Completed.') });
 
   return (
     <>
       <PageHeader title={dayLabel(date)}
-        intro={roster.data && [`${items.length} ${items.length === 1 ? 'visit' : 'visits'}${isToday ? ' today' : ''}.`,
-          missing > 0 && `${missing} ${missing === 1 ? 'needs' : 'need'} an outcome from the front desk.`].filter(Boolean).join(' ')}
+        intro={roster.data && `${items.length} ${items.length === 1 ? 'visit' : 'visits'}${isToday ? ' today' : ''}.`}
         actions={<Box sx={{ width: 240 }}><DateField label="Day" value={date} onPick={setDate} /></Box>} />
       {roster.isLoading && <Loading />}
       <ErrorNote error={roster.error ?? move.error} onRetry={() => { move.reset(); roster.refetch(); }} />
@@ -47,12 +39,12 @@ export function DoctorToday() {
             <>
               <Box sx={{ flex: '1 1 360px' }}>
                 <Typography sx={{ color: tokens.onPine, fontSize: 18 }}>
-                  {now.status === 'IN_PROGRESS' ? 'With you now' : now.status === 'CHECKED_IN' ? 'Checked in, ready for you' : 'Next, not arrived yet'}
+                  {started(now) ? 'Now' : 'Next'}
                 </Typography>
                 <Typography component="p" sx={{ ...display, fontSize: 'clamp(56px, 8vw, 96px)', mt: 1 }}>{now.patientAlias}</Typography>
                 <Typography sx={{ mt: 1.5, fontSize: 18 }}>{timeIst(now.startAt)} to {timeIst(now.endAt)}{now.purpose && `, ${now.purpose}`}</Typography>
               </Box>
-              {NEXT_STEP[now.status] && <Button variant="contained" sx={onPine} disabled={move.isPending} onClick={() => step(now)}>{NEXT_STEP[now.status].label}</Button>}
+              {started(now) && <Button variant="contained" sx={onPine} disabled={move.isPending} onClick={() => complete(now)}>Mark as completed</Button>}
             </>
           ) : <Typography variant="h2" sx={{ fontSize: { xs: 34, sm: 44 } }}>No more visits today</Typography>}
         </Hero>
@@ -70,8 +62,8 @@ export function DoctorToday() {
                     <Button variant="text" sx={{ fontSize: 18, minHeight: 28 }} aria-label={`${r.patientAlias}, earlier visits`} onClick={() => setOpen(r)}>{r.patientAlias}</Button>
                     {r.purpose && <Typography color="textSecondary">{r.purpose}</Typography>}
                   </Box>
-                  <Status word={r.flags.includes('OUTCOME_UNKNOWN') ? ['Outcome not recorded', 'warn'] : r.flags.includes('OVERDUE') ? [`${label}, running over`, 'warn'] : [label, tone]} />
-                  {r !== now && NEXT_STEP[r.status] && <Button variant="outlined" size="small" disabled={move.isPending} onClick={() => step(r)}>{NEXT_STEP[r.status].label}</Button>}
+                  <Status word={[label, tone]} />
+                  {r !== now && isActive(r.status) && started(r) && <Button variant="outlined" size="small" disabled={move.isPending} onClick={() => complete(r)}>Mark as completed</Button>}
                 </Row>
               );
             })}

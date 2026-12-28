@@ -38,16 +38,25 @@ public class SlotController {
                                                 @RequestParam(required = false) UUID specialtyId,
                                                 @RequestParam(required = false)
                                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+                                                @RequestParam(required = false) Integer minutes,
                                                 @RequestParam(required = false) String cursor) {
-        return search.search(CurrentActor.require(), doctorId, specialtyId, date, cursor);
+        return search.search(CurrentActor.require(), doctorId, specialtyId, date, minutes, cursor);
     }
 
     /** Free times per day, so the calendar can show which days are worth opening. */
     @GetMapping("/slots/days")
     @PreAuthorize("hasAnyRole('PATIENT','ADMIN')")
     public List<SlotSearchService.DayCount> slotDays(@RequestParam(required = false) UUID doctorId,
-                                                     @RequestParam(required = false) UUID specialtyId) {
-        return search.days(CurrentActor.require(), doctorId, specialtyId);
+                                                     @RequestParam(required = false) UUID specialtyId,
+                                                     @RequestParam(required = false) Integer minutes) {
+        return search.days(CurrentActor.require(), doctorId, specialtyId, minutes);
+    }
+
+    /** The first free time of each doctor. */
+    @GetMapping("/slots/next")
+    @PreAuthorize("hasAnyRole('PATIENT','ADMIN')")
+    public List<SlotSearchService.NextFree> nextFree() {
+        return search.nextFree(CurrentActor.require());
     }
 
     public record DaySlot(UUID id, OffsetDateTime startAt, OffsetDateTime endAt, String status) {}

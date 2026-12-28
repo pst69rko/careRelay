@@ -31,6 +31,13 @@ public enum VisitState {
         boolean allows(Clock c);
     }
 
+    private static final Guard STARTED = c -> !c.now().isBefore(c.start());
+    private static final String STARTED_RULE = "a visit can be completed once its start time has come";
+
+    /**
+     * The clinic's screens show three statuses, so the everyday path is BOOKED to COMPLETED in one step. The steps in
+     * between (check-in, with the doctor) stay available to a client that wants them.
+     */
     private static final List<Transition> MANUAL = List.of(
             new Transition(BOOKED, CHECKED_IN, Role.ADMIN,
                     c -> !c.now().isBefore(c.start().minus(c.checkinEarly())) && c.now().isBefore(c.end()),
@@ -39,6 +46,10 @@ public enum VisitState {
                     "check-in can be undone until the scheduled end"),
             new Transition(CHECKED_IN, IN_PROGRESS, Role.DOCTOR, c -> true, ""),
             new Transition(IN_PROGRESS, COMPLETED, Role.DOCTOR, c -> true, ""),
+            new Transition(BOOKED, COMPLETED, Role.ADMIN, STARTED, STARTED_RULE),
+            new Transition(CHECKED_IN, COMPLETED, Role.ADMIN, STARTED, STARTED_RULE),
+            new Transition(IN_PROGRESS, COMPLETED, Role.ADMIN, STARTED, STARTED_RULE),
+            new Transition(BOOKED, COMPLETED, Role.DOCTOR, STARTED, STARTED_RULE),
             new Transition(CHECKED_IN, LEFT_UNSEEN, Role.ADMIN, c -> true, ""),
             new Transition(CHECKED_IN, CANCELLED_PROVIDER, Role.ADMIN, c -> true, ""),
             new Transition(BOOKED, NO_SHOW, Role.ADMIN, c -> !c.now().isBefore(c.end()),
@@ -47,9 +58,11 @@ public enum VisitState {
     /** Every allowed state change, manual or service-driven. */
     public Set<VisitState> next() {
         return switch (this) {
-            case BOOKED -> EnumSet.of(CHECKED_IN, CANCELLED_PATIENT, MOVED, NO_SHOW, DISRUPTED);
-            case CHECKED_IN -> EnumSet.of(BOOKED, IN_PROGRESS, LEFT_UNSEEN, CANCELLED_PROVIDER);
-            case IN_PROGRESS -> EnumSet.of(COMPLETED);
+            case BOOKED -> EnumSet.of(CHECKED_IN, COMPLETED, CANCELLED_PATIENT, CANCELLED_PROVIDER, MOVED,
+                    NO_SHOW, DISRUPTED);
+            case CHECKED_IN -> EnumSet.of(BOOKED, IN_PROGRESS, COMPLETED, LEFT_UNSEEN, CANCELLED_PATIENT,
+                    CANCELLED_PROVIDER, NO_SHOW);
+            case IN_PROGRESS -> EnumSet.of(COMPLETED, CANCELLED_PATIENT, CANCELLED_PROVIDER, NO_SHOW);
             case DISRUPTED -> EnumSet.of(MOVED, CANCELLED_PROVIDER);
             default -> EnumSet.noneOf(VisitState.class); // terminal
         };
@@ -59,12 +72,24 @@ public enum VisitState {
         return next().contains(target);
     }
 
+    /** Holds its time: the visit is still to happen, or is happening. */
+    public boolean isActive() {
+        return this == BOOKED || this == CHECKED_IN || this == IN_PROGRESS;
+    }
+
+    /** Ended without the patient being seen, whoever the reason was. */
+    public boolean wasCancelled() {
+        return this == CANCELLED_PATIENT || this == CANCELLED_PROVIDER || this == NO_SHOW || this == LEFT_UNSEEN;
+    }
+
     public boolean isTerminal() {
         return next().isEmpty();
     }
 
-    public Optional<Transition> manualTo(VisitState target) {
-        return MANUAL.stream().filter(t -> t.from() == this && t.to() == target).findFirst();
+    /** The rule for this role, or any role's rule so that the caller can answer "not you" rather than "impossible". */
+    public Optional<Transition> manualTo(VisitState target, Role role) {
+        List<Transition> found = MANUAL.stream().filter(t -> t.from() == this && t.to() == target).toList();
+        return found.stream().filter(t -> t.role() == role).findFirst().or(() -> found.stream().findFirst());
     }
 
     public static List<Transition> manualTransitions() {

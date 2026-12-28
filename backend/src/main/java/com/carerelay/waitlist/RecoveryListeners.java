@@ -56,18 +56,20 @@ class RecoveryListeners {
     @EventListener
     void on(VisitCancelled e) {
         Instant now = time.now();
-        String status = e.late() ? "CLOSED_LATE" : "RECOVERY";
+        fulfilEarlierEntries(e.visitId(), now, "ORIGINAL_CANCELLED");
+        if (e.freed() == VisitCancelled.Freed.NONE) return;
+        boolean late = e.freed() == VisitCancelled.Freed.LATE;
+        String status = late ? "CLOSED_LATE" : "RECOVERY";
         Optional<UUID> id = jdbc.sql("""
                 INSERT INTO vacancy (clinic_id, slot_id, source_visit_id, cause, status, opened_at, closed_at)
                 VALUES (?, ?, ?, 'PATIENT_CANCEL', ?, ?, ?) ON CONFLICT (source_visit_id) DO NOTHING RETURNING id""")
                 .params(e.clinicId(), e.slotId(), e.visitId(), status, Timestamp.from(now),
-                        e.late() ? Timestamp.from(now) : null)
+                        late ? Timestamp.from(now) : null)
                 .query(UUID.class).optional();
-        fulfilEarlierEntries(e.visitId(), now, "ORIGINAL_CANCELLED");
         if (id.isEmpty()) return;
         audit.write(new DecisionEventWriter.Event(e.clinicId(), e.actorId(), null, "VACANCY", id.get(),
                 "VACANCY_OPENED", null, status, "PATIENT_CANCEL", Map.of("slotId", e.slotId().toString())));
-        if (e.late()) {
+        if (late) {
             jdbc.sql("""
                     INSERT INTO call_task (clinic_id, kind, vacancy_id, patient_id, due_at)
                     VALUES (?, 'LATE_CANCEL_ALERT', ?, ?, ?)""")
@@ -89,8 +91,8 @@ class RecoveryListeners {
         jdbc.sql("""
                 UPDATE vacancy SET status = 'FILLED', filled_visit_id = ?, filled_channel = ?, closed_at = ?,
                   version = version + 1, updated_at = now()
-                WHERE slot_id = ? AND status IN ('RECOVERY','PUBLIC')""")
-                .params(e.visitId(), channel, Timestamp.from(now), e.slotId()).update();
+                WHERE slot_id IN (SELECT id FROM slot WHERE id = ? OR joined_into = ?) AND status IN ('RECOVERY','PUBLIC')""")
+                .params(e.visitId(), channel, Timestamp.from(now), e.slotId(), e.slotId()).update();
         if ("OFFER".equals(e.reservationKind())) {
             store.offerByReservation(e.reservationId()).ifPresent(o -> {
                 jdbc.sql("""
@@ -138,6 +140,13 @@ class RecoveryListeners {
         id.ifPresent(v -> audit.write(new DecisionEventWriter.Event(e.clinicId(), e.actorId(), null, "VACANCY", v,
                 "VACANCY_OPENED", null, "REVIEW", "MOVE_RELEASE",
                 Map.of("reviewDueAt", due.toString(), "slotId", e.oldSlotId().toString()))));
+        if (id.isPresent() && props.recoveryMode() == CareRelayProperties.RecoveryMode.STAFF) {
+            // the review is the same question as for a cancelled time: who should get it
+            jdbc.sql("UPDATE vacancy SET status = 'RECOVERY', review_due_at = NULL WHERE id = ?").param(id.get()).update();
+            booking.moveSlot(e.oldSlotId(), Set.of("REVIEW"), "RECOVERY");
+            outbox.enqueue(OutboxWriter.Job.now(e.clinicId(), "RECOVERY_NEXT", "VACANCY", id.get(),
+                    "RECOVERY_NEXT:vacancy:" + id.get() + ":open", Map.of("vacancyId", id.get().toString())));
+        }
     }
 
     /** A closed OFFER reservation closes its offer and asks the engine for the next candidate (once per offer). */

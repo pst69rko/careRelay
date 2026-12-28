@@ -120,7 +120,7 @@ class SlotGeneratorTest {
         List<Candidate> first = generate(List.of(r), List.of());
         List<Existing> existing = new ArrayList<>();
         first.forEach(c -> existing.add(new Existing(UUID.randomUUID(), c.start(), c.end(), c.locationId(), "AVAILABLE")));
-        SlotGenerator.Plan plan = SlotGenerator.diff(generate(List.of(r), List.of()), existing);
+        SlotGenerator.Plan plan = SlotGenerator.diff(generate(List.of(r), List.of()), existing, NOW);
         assertThat(plan.toInsert()).isEmpty();
         assertThat(plan.toRetire()).isEmpty();
         assertThat(plan.unchanged()).isEqualTo(5);
@@ -134,10 +134,33 @@ class SlotGeneratorTest {
                 new Existing(UUID.randomUUID(), old.get(0).start(), old.get(0).end(), LOC, "AVAILABLE"),
                 new Existing(UUID.randomUUID(), old.get(1).start(), old.get(1).end(), LOC, "BOOKED"));
         Rule sixty = rule(1, "09:00", "10:00", 60, List.of());
-        SlotGenerator.Plan plan = SlotGenerator.diff(generate(List.of(sixty), List.of()), existing);
+        SlotGenerator.Plan plan = SlotGenerator.diff(generate(List.of(sixty), List.of()), existing, NOW);
         assertThat(plan.toRetire()).hasSize(1);
         assertThat(plan.conflicts()).extracting(Existing::status).containsExactly("BOOKED");
         assertThat(plan.toInsert()).isEmpty(); // would overlap the booked 09:30 visit
+    }
+
+    @Test
+    void aLongerVisitOverPublishedTimesIsNoConflict() {
+        List<Candidate> cs = generate(List.of(rule(1, "09:00", "11:00", 30, List.of())), List.of());
+        Existing hour = new Existing(UUID.randomUUID(), cs.get(1).start(), cs.get(2).end(), LOC, "BOOKED");
+        SlotGenerator.Plan plan = SlotGenerator.diff(cs, List.of(hour), NOW);
+        assertThat(plan.conflicts()).isEmpty();
+        assertThat(plan.toInsert()).extracting(Candidate::start).containsExactly(cs.get(0).start(), cs.get(3).start());
+        // hours that end in the middle of it are refused, as for any booked time
+        List<Candidate> shorter = generate(List.of(rule(1, "09:00", "10:00", 30, List.of())), List.of());
+        assertThat(SlotGenerator.diff(shorter, List.of(hour), NOW).conflicts()).containsExactly(hour);
+    }
+
+    @Test
+    void aLongVisitThatIsGoingOnStillCoversItsLaterTimes() {
+        List<Rule> rules = List.of(rule(1, "09:00", "11:00", 30, List.of()));
+        List<Candidate> day = generate(rules, List.of());
+        Existing visit = new Existing(UUID.randomUUID(), day.get(0).start(), day.get(2).end(), LOC, "BOOKED");
+        var now = day.get(0).start().plusSeconds(600);
+        SlotGenerator.Plan plan = SlotGenerator.diff(SlotGenerator.candidates(rules, List.of(), MONDAY, 1, IST, now), List.of(visit), now);
+        assertThat(plan.conflicts()).isEmpty();
+        assertThat(plan.toInsert()).extracting(Candidate::start).containsExactly(day.get(3).start());
     }
 
     @Test
@@ -145,7 +168,7 @@ class SlotGeneratorTest {
         Rule r = rule(1, "09:00", "10:00", 30, List.of());
         List<Candidate> cs = generate(List.of(r), List.of());
         Existing blocked = new Existing(UUID.randomUUID(), cs.get(0).start(), cs.get(0).end().plusSeconds(60), LOC, "BLOCKED");
-        SlotGenerator.Plan plan = SlotGenerator.diff(cs, List.of(blocked));
+        SlotGenerator.Plan plan = SlotGenerator.diff(cs, List.of(blocked), NOW);
         assertThat(plan.conflicts()).isEmpty();
         assertThat(plan.toRetire()).isEmpty();
         assertThat(plan.toInsert()).isEmpty(); // both candidates overlap the blocked range

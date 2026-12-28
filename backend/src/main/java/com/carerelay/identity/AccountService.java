@@ -98,12 +98,12 @@ public class AccountService {
 
     /** Creates the first administrator of an approved clinic; the password is set later through the private link. */
     @Transactional
-    public UUID createStaff(UUID clinicId, String email, Role role) {
+    public UUID createStaff(UUID clinicId, String email, String fullName, Role role) {
         try {
             return jdbc.sql("""
-                    INSERT INTO user_account (clinic_id, login, email, password_hash, role, enabled)
-                    VALUES (?, ?, ?, ?, ?, false) RETURNING id""")
-                    .params(clinicId, email, email, NO_PASSWORD, role.name()).query(UUID.class).single();
+                    INSERT INTO user_account (clinic_id, login, email, full_name, password_hash, role, enabled)
+                    VALUES (?, ?, ?, ?, ?, ?, false) RETURNING id""")
+                    .params(clinicId, email, email, fullName, NO_PASSWORD, role.name()).query(UUID.class).single();
         } catch (DuplicateKeyException e) {
             throw new ApiException(HttpStatus.CONFLICT, ErrorCode.EMAIL_TAKEN, "This email already has an account.");
         }

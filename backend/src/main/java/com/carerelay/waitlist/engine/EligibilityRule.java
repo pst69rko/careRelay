@@ -52,9 +52,14 @@ public interface EligibilityRule {
 
     /** Runs the chain; empty means eligible. */
     static Optional<Exclusion> firstFailure(Candidate c) {
+        return firstFailure(c, java.util.Set.of());
+    }
+
+    /** Runs the chain but lets the {@code waived} reasons pass, for a person who may judge those for themselves. */
+    static Optional<Exclusion> firstFailure(Candidate c, java.util.Set<Exclusion> waived) {
         for (EligibilityRule rule : CHAIN) {
             Optional<Exclusion> r = rule.check(c);
-            if (r.isPresent()) return r;
+            if (r.isPresent() && !waived.contains(r.get())) return r;
         }
         return Optional.empty();
     }

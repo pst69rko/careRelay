@@ -1,4 +1,4 @@
-import type { BoardItem } from './api/types';
+import type { BoardItem, WaitWindow } from './api/types';
 
 /** How a status reads: "on" for normal, "warn" for something waiting on a person, "quiet" for finished. */
 export type Tone = 'on' | 'warn' | 'quiet';
@@ -12,22 +12,29 @@ export function humanize(code: string | null | undefined): string {
 
 const word = (map: Record<string, Word>, code: string): Word => map[code] ?? [humanize(code), 'quiet'];
 
-const VISIT: Record<string, Word> = {
-  BOOKED: ['Booked', 'on'],
-  CHECKED_IN: ['Checked in', 'on'],
-  IN_PROGRESS: ['With the doctor', 'on'],
-  COMPLETED: ['Completed', 'quiet'],
-  NO_SHOW: ['Missed', 'quiet'],
-  LEFT_UNSEEN: ['Left before being seen', 'quiet'],
-  CANCELLED_PATIENT: ['Cancelled by the patient', 'quiet'],
-  CANCELLED_PROVIDER: ['Cancelled by the clinic', 'quiet'],
-  MOVED: ['Moved', 'quiet'],
-};
-export const visitWord = (status: string) => word(VISIT, status);
+/**
+ * The clinic asked for three statuses and no more. The server keeps finer states (checked in, did not come, moved);
+ * here each one reads as one of the three.
+ */
+const ACTIVE = ['BOOKED', 'CHECKED_IN', 'IN_PROGRESS'];
+export const isActive = (status: string) => ACTIVE.includes(status);
+export function visitWord(status: string): Word {
+  if (isActive(status)) return ['Scheduled', 'on'];
+  return status === 'COMPLETED' ? ['Completed', 'quiet'] : ['Cancelled', 'warn'];
+}
 
-/** The same status, addressed to the patient. */
-export const myVisitWord = (status: string): Word =>
-  status === 'CANCELLED_PATIENT' ? ['You cancelled', 'quiet'] : visitWord(status);
+/** The visit lengths a clinic can choose. */
+export const LENGTHS = [30, 60, 90];
+/** Those that a doctor's own times can be joined into. */
+export function lengthsFor(base: number): number[] {
+  const fit = LENGTHS.filter((n) => n % base === 0);
+  return fit.length ? fit : [base];
+}
+export function lengthWord(minutes: number): string {
+  return ({ 30: 'half an hour', 60: '1 hour', 90: '1½ hours' } as Record<number, string>)[minutes] ?? `${minutes} minutes`;
+}
+
+export const firstName = (name: string) => name.split(' ')[0];
 
 const VISIT_EVENT: Record<string, string> = {
   VISIT_BOOKED: 'Visit booked',
@@ -42,7 +49,7 @@ const VISIT_EVENT: Record<string, string> = {
   CHECKED_IN: 'Checked in',
   IN_PROGRESS: 'Visit started',
   COMPLETED: 'Visit completed',
-  NO_SHOW: 'Recorded as missed',
+  NO_SHOW: 'The patient did not come',
   LEFT_UNSEEN: 'Left before being seen',
 };
 
@@ -57,12 +64,20 @@ const REASON: Record<string, string> = {
   PATIENT_UNWELL: 'unwell',
   PATIENT_CONFLICT: 'something else came up',
   PATIENT_OTHER: 'other reason',
+  DOCTOR_UNAVAILABLE: 'The doctor is not available',
+  CLINIC_OTHER: 'Another reason',
+  DID_NOT_COME: 'The patient did not come',
   DOCTOR_LEAVE: 'Doctor on leave',
   DOCTOR_SICK: 'Doctor unwell',
   PROVIDER_CANCEL: 'Clinic cancels one visit',
   CLINIC_CLOSURE: 'Clinic closed',
 };
 export const reasonWord = (code: string) => REASON[code] ?? humanize(code);
+/** Why the administrator cancels an appointment. */
+export const CANCEL_REASONS: [string, string][] = [
+  ['PATIENT_OTHER', 'The patient asked to cancel'], ['DOCTOR_UNAVAILABLE', 'The doctor is not available'],
+  ['DID_NOT_COME', 'The patient did not come'], ['CLINIC_OTHER', 'Another reason'],
+];
 export const ABSENCE_REASONS = ['DOCTOR_LEAVE', 'DOCTOR_SICK', 'PROVIDER_CANCEL', 'CLINIC_CLOSURE'];
 
 const CHANNEL: Record<string, string> = {
@@ -124,45 +139,49 @@ const REQUEST: Record<string, Word> = {
   REJECTED: ['Not approved', 'quiet'],
 };
 export const requestWord = (status: string) => word(REQUEST, status);
-export const KIND: Record<string, string> = { CLINIC: 'Clinic', HOSPITAL: 'Hospital' };
+export const KIND: Record<string, string> = { CLINIC: 'Clinic', HOSPITAL: 'Hospital', MULTI_SPECIALTY: 'Multi-specialty hospital' };
 
 const CONTACT_BY: Record<string, string> = { INBOX: 'inbox', CALL: 'phone', WHATSAPP: 'WhatsApp' };
 export const contactBy = (channel: string | null) => CONTACT_BY[channel ?? 'INBOX'] ?? humanize(channel);
 
-/** How one time on the clinic's day looks and reads, for the front desk grid and the one-day schedule. */
-export type SlotLook = 'free' | 'booked' | 'in' | 'done' | 'hold' | 'review' | 'off';
-export interface SlotWords { look: SlotLook; who: string; state: string; tone: Tone; short: string }
+/** When someone on a waiting list can come. The desk offers three choices; a patient can name exact hours. */
+export type WhenChoice = 'ANY' | 'MORNING' | 'AFTERNOON';
+export const WHEN: [WhenChoice, string][] = [['ANY', 'Any time'], ['MORNING', 'Morning'], ['AFTERNOON', 'Afternoon']];
+const NOON = '13:00';
+export function windowsFor(when: WhenChoice): WaitWindow[] {
+  if (when === 'ANY') return [];
+  return [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({ weekday, ...(when === 'MORNING' ? { from: '06:00', to: NOON } : { from: NOON, to: '22:00' }) }));
+}
+export function whenWord(windows: WaitWindow[]): string {
+  if (windows.length === 0) return 'Any time';
+  if (windows.every((w) => w.to.slice(0, 5) <= NOON)) return 'Morning';
+  return windows.every((w) => w.from.slice(0, 5) >= '12:00') ? 'Afternoon' : 'Some times';
+}
 
-export function describeSlot(it: BoardItem, clock: (iso: string) => string): SlotWords {
+/** How one time on the clinic's day looks and reads, for the front desk, Bookings and the one-day schedule. */
+export type SlotLook = 'free' | 'booked' | 'done' | 'canc' | 'asked' | 'off';
+export interface SlotWords { look: SlotLook; who: string; state: string; tone: Tone; note: string }
+
+export function describeSlot(it: BoardItem): SlotWords {
   const v = it.visit;
-  if (v) {
-    const [label, tone] = visitWord(v.status);
-    if (v.status === 'BOOKED' && it.slotStatus === 'BLOCKED')
-      return { look: 'review', who: v.patientAlias, state: 'Needs a new time', tone: 'warn', short: 'New time' };
-    if (it.flags.includes('OUTCOME_UNKNOWN'))
-      return { look: 'review', who: v.patientAlias, state: 'Outcome not recorded', tone: 'warn', short: 'Record' };
-    if (v.status === 'BOOKED') return { look: 'booked', who: v.patientAlias, state: label, tone, short: 'Booked' };
-    if (v.status === 'CHECKED_IN' || v.status === 'IN_PROGRESS') {
-      const late = it.flags.includes('OVERDUE');
-      return { look: 'in', who: v.patientAlias, state: late ? `${label}, running over` : label, tone: late ? 'warn' : tone,
-        short: v.status === 'CHECKED_IN' ? 'Arrived' : 'Being seen' };
-    }
-    if (v.status === 'CANCELLED_PROVIDER') return { look: 'off', who: v.patientAlias, state: label, tone, short: 'Cancelled' };
-    return { look: 'done', who: v.patientAlias, state: label, tone,
-      short: v.status === 'COMPLETED' ? 'Done' : v.status === 'NO_SHOW' ? 'Missed' : 'Left' };
-  }
   const r = it.reservation;
-  if (r) {
-    const state = r.kind === 'OFFER' ? 'Offer open' : r.kind === 'PROPOSAL' ? 'New time suggested' : 'Booking now';
-    return { look: 'hold', who: r.patientAlias, state, tone: 'warn', short: `Until ${clock(r.expiresAt)}` };
+  const cancelled = { look: 'canc' as const, state: 'Cancelled', tone: 'warn' as const };
+  if (v && (isActive(v.status) || v.status === 'COMPLETED')) {
+    if (v.status === 'BOOKED' && it.slotStatus === 'BLOCKED') return { ...cancelled, who: v.patientAlias, note: 'Needs a new time' };
+    const [state, tone] = visitWord(v.status);
+    return { look: v.status === 'COMPLETED' ? 'done' : 'booked', who: v.patientAlias, state, tone, note: '' };
   }
+  if (r?.kind === 'OFFER') {
+    return { ...cancelled, look: 'asked', who: v?.patientAlias ?? r.patientAlias,
+      note: r.channel === 'CALL' ? `Call ${firstName(r.patientAlias)} about this time` : `${firstName(r.patientAlias)} is asked on WhatsApp` };
+  }
+  if (r) return { look: 'asked', who: r.patientAlias, state: r.kind === 'PROPOSAL' ? 'New time suggested' : 'Being booked now', tone: 'warn', note: '' };
+  if (v) return { ...cancelled, who: v.patientAlias, note: it.vacancy?.status === 'RECOVERY' ? 'Choose someone from the waiting list' : '' };
   switch (it.slotStatus) {
-    case 'AVAILABLE': return { look: 'free', who: '', state: 'Free', tone: 'quiet', short: '' };
-    case 'REVIEW': return { look: 'review', who: 'Freed time', state: 'Waiting for a decision', tone: 'warn', short: 'Review' };
-    case 'RECOVERY': return { look: 'hold', who: 'Freed time', state: 'Finding the next person', tone: 'warn', short: 'Refilling' };
-    case 'OFFERED': return { look: 'hold', who: 'Held for the waiting list', state: 'Offer open', tone: 'warn', short: 'Offered' };
-    case 'HELD': return { look: 'hold', who: 'Held for a patient', state: 'Booking now', tone: 'warn', short: 'Held' };
-    case 'BLOCKED': return { look: 'off', who: '', state: 'Blocked', tone: 'quiet', short: '' };
-    default: return { look: 'off', who: '', state: humanize(it.slotStatus), tone: 'quiet', short: '' };
+    case 'AVAILABLE': return { look: 'free', who: '', state: 'Free', tone: 'quiet', note: '' };
+    // freed because the patient moved: nobody cancelled, but the time is just as open to be filled
+    case 'REVIEW': case 'RECOVERY': return { ...cancelled, who: 'Patient moved', note: 'Choose someone from the waiting list' };
+    case 'BLOCKED': return { look: 'off', who: '', state: 'Time off', tone: 'quiet', note: '' };
+    default: return { look: 'off', who: '', state: 'Not free', tone: 'quiet', note: '' };
   }
 }

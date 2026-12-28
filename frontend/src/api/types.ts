@@ -5,6 +5,7 @@ export interface Me {
   role: Role;
   clinicId: string | null;
   clinicName: string;
+  clinicCity?: string | null;
   login: string;
   profile: { patientId?: string; alias?: string; doctorId?: string; displayName?: string; specialty?: string };
   serverNow: string;
@@ -20,8 +21,10 @@ export interface Specialty {
 export interface Doctor {
   id: string;
   displayName: string;
-  specialtyId: string;
-  specialty: string;
+  specialtyId: string | null;
+  specialty: string | null;
+  registrationNumber: string | null;
+  hasSignIn: boolean;
   locationId: string;
   location: string;
   defaultDurationMinutes: number;
@@ -49,7 +52,7 @@ export interface SlotItem {
   durationMinutes: number;
   doctorId: string;
   doctorName: string;
-  specialty: string;
+  specialty: string | null;
   location: string;
 }
 
@@ -140,7 +143,7 @@ export interface Visit {
   durationMinutes: number;
   doctorId: string;
   doctorName: string;
-  specialty: string;
+  specialty: string | null;
   location: string;
   patientId: string;
   patientAlias: string;
@@ -151,6 +154,7 @@ export interface Visit {
   version: number;
   purpose: string | null;
   messageStatus: string | null;
+  outcomeCode?: string | null;
 }
 
 export interface TimelineItem {
@@ -193,6 +197,8 @@ export interface WaitEntry {
   originalVisit: { id: string; startAt: string; referenceCode: string } | null;
   pendingOfferId: string | null;
   version: number;
+  whatsappNumber?: string | null;
+  purpose?: string | null;
 }
 
 export interface Offer {
@@ -252,7 +258,7 @@ export interface BoardItem {
   endAt: string;
   slotStatus: string;
   visit: { id: string; patientAlias: string; patientId: string; status: string; version: number;
-    referenceCode: string; bookingChannel: string; purpose?: string | null } | null;
+    referenceCode: string; bookingChannel: string; purpose?: string | null; outcomeCode?: string | null } | null;
   reservation: { id: string; kind: string; patientAlias: string; expiresAt: string; offerId: string | null;
     channel: string | null } | null;
   vacancy: { id: string; status: string; cause: string; reviewDueAt: string | null } | null;
@@ -261,7 +267,7 @@ export interface BoardItem {
 
 export interface Board {
   date: string;
-  doctors: { doctorId: string; doctorName: string; items: BoardItem[] }[];
+  doctors: { doctorId: string; doctorName: string; specialty: string | null; items: BoardItem[] }[];
   openTasks: number;
   openCases: number;
   reviewVacancies: number;
@@ -317,6 +323,31 @@ export interface Vacancy {
   pendingOfferExpiresAt: string | null;
   offersMade: number;
   version: number;
+  /** How many people could be asked about this time now. */
+  waiting: number;
+}
+
+/** A cancelled time and the doctor's waiting list, the way the administrator chooses who to ask. */
+export interface Refill {
+  vacancyId: string;
+  status: string;
+  startAt: string;
+  endAt: string;
+  doctorId: string;
+  open: boolean;
+  asked: { offerId: string; patientId: string; name: string; channel: string; askedAt: string; expiresAt: string } | null;
+  candidates: { entryId: string; patientId: string; name: string; whatsappNumber: string | null; purpose: string | null; localWindows: WaitWindow[];
+    fits: boolean; standing: 'READY' | 'NO_ANSWER' | 'SAID_NO' | 'BUSY' | 'NOT_POSSIBLE' }[];
+  serverNow: string;
+}
+
+export interface VisitReport {
+  id: string;
+  visitId: string;
+  name: string;
+  contentType: string;
+  sizeBytes: number;
+  addedAt: string;
 }
 
 export interface DisruptionCase {
@@ -558,7 +589,7 @@ export interface Bubble {
 export interface DoctorHit {
   doctorId: string;
   doctorName: string;
-  specialty: string;
+  specialty: string | null;
   clinicId: string;
   clinicName: string;
   clinicKind: string;
@@ -580,6 +611,12 @@ export interface ClinicHit {
   doctors: number;
 }
 
+export interface DoctorEntry {
+  name: string;
+  registrationNumber: string;
+  specialtyId: string | null;
+}
+
 export interface ClinicForm {
   kind: string;
   name: string;
@@ -588,6 +625,7 @@ export interface ClinicForm {
   city: string;
   phone: string;
   specialtyIds: string[];
+  doctors: DoctorEntry[];
   adminName: string;
   adminEmail: string;
   adminWhatsapp: string;

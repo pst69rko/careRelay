@@ -99,8 +99,8 @@ public class WalkInService {
         if (!"WAITING".equals(w.status())) {
             throw new ApiException(HttpStatus.CONFLICT, ErrorCode.INVALID_TRANSITION, "This walk-in is not waiting.");
         }
-        var hold = booking.hold(actor, new BookingService.HoldRequest(slotId, null, w.patientId(), null));
-        var booked = booking.consume(actor, hold.holdId(), "WALK_IN", "WALK_IN", w.note());
+        var booked = booking.bookNow(actor, new BookingService.HoldRequest(slotId, null, w.patientId(), null, null, true),
+                "WALK_IN", "WALK_IN", w.note());
         jdbc.sql("""
                 UPDATE walk_in SET status = 'ASSIGNED', assigned_visit_id = ?, closed_at = ?, version = version + 1,
                   updated_at = now() WHERE id = ? AND status = 'WAITING'""")

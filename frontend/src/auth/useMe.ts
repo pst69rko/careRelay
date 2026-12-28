@@ -19,5 +19,5 @@ export function useMe() {
 }
 
 export function homeFor(role: Role): string {
-  return role === 'PLATFORM_ADMIN' ? '/platform/requests' : role === 'DOCTOR' ? '/doctor/today' : role === 'ADMIN' ? '/admin/board' : '/visits';
+  return role === 'PLATFORM_ADMIN' ? '/platform/requests' : role === 'DOCTOR' ? '/doctor/today' : role === 'ADMIN' ? '/admin/home' : '/search';
 }

@@ -24,7 +24,7 @@ class NotificationHandler implements JobHandler {
 
     @Override
     public Set<String> eventTypes() {
-        return Set.of("BOOKING_CONFIRMED", "BOOKING_CANCELLED", "BOOKING_MOVED", "REMINDER_24H", "VISIT_DISRUPTED",
+        return Set.of("BOOKING_CONFIRMED", "BOOKING_CANCELLED", "BOOKING_MOVED", "VISIT_REMINDER", "VISIT_COMPLETED", "VISIT_DISRUPTED",
                 "OFFER_CLOSED", "CASE_RESOLVED", "PROPOSAL_CREATED");
     }
 

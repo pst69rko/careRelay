@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Box, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
-import { CLINIC_TABS } from './ClinicSetup';
+import { SETTINGS_TABS } from './ClinicSetup';
 import { api } from '../../api/client';
 import type { Doctor, Ratio, Report } from '../../api/types';
 import { DateField } from '../../components/Calendar';
-import { ErrorNote, Hero, Loading, PageHeader, Pick, SectionTabs, TableBox, TickGauge, display } from '../../components/ui';
+import { ErrorNote, Hero, Loading, PageHeader, Pick, SectionTabs, TableBox, display } from '../../components/ui';
 import { addDays, todayIst, whenIst } from '../../time/ist';
 import { tokens } from '../../theme';
 
@@ -44,15 +44,14 @@ export function Reports() {
     queryFn: () => api<Report>(`/reports/clinic?from=${range.from}&to=${range.to}${doctorId ? `&doctorId=${doctorId}` : ''}`) });
   const r = report.data;
   const cancelled = r?.bookingRecovery.denominator ?? 0;
-  const ticks = Math.min(60, cancelled);
 
   return (
     <>
-      <PageHeader tight title="Clinic" actions={<>
+      <PageHeader tight title="Settings" actions={<>
         <Box sx={{ width: 190 }}><Pick label="Doctor" value={doctorId} onChange={setDoctorId} options={[['', 'Every doctor'], ...(doctors.data ?? []).map((d): [string, string] => [d.id, d.displayName])]} /></Box>
         <Box sx={{ width: 350, maxWidth: '100%' }}><DateField range label="Period" value={range.from} to={range.to} onPick={(from, to) => setRange({ from, to })} quick={{ label: 'Last 28 days', from: addDays(today, -27), to: today }} /></Box>
       </>} />
-      <SectionTabs items={CLINIC_TABS} />
+      <SectionTabs items={SETTINGS_TABS} />
       {report.isLoading && <Loading />}
       <ErrorNote error={report.error} onRetry={() => report.refetch()} />
       {r && (
@@ -67,8 +66,6 @@ export function Reports() {
                   {r.minutesToRefill != null && ` On average a freed time was taken in ${plural(r.minutesToRefill, 'minute')}.`}
                 </Typography>
               </Box>
-              {/* A handful of marks does not read as a dial. */}
-              {ticks >= 12 && <TickGauge count={ticks} lit={Math.round((ticks * r.bookingRecovery.numerator) / cancelled)} label={`${r.bookingRecovery.numerator} of ${cancelled} refilled`} sx={{ width: { xs: 220, sm: 300 }, mx: 3 }} />}
             </>}
           </Hero>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '1fr 1fr' }, gap: '56px 72px' }}>

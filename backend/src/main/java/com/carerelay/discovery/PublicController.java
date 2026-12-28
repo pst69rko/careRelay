@@ -1,6 +1,7 @@
 package com.carerelay.discovery;
 
 import com.carerelay.common.CareRelayProperties;
+import com.carerelay.common.error.ApiException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -24,11 +25,13 @@ class PublicController {
 
     @GetMapping("/search")
     SearchService.Results search(@RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "") String city) {
+        open();
         return search.search(q.length() > 80 ? q.substring(0, 80) : q, city);
     }
 
     @GetMapping("/clinics/{id}")
     SearchService.ClinicPage clinic(@PathVariable UUID id) {
+        open();
         return search.page(id);
     }
 
@@ -39,12 +42,18 @@ class PublicController {
 
     @GetMapping("/cities")
     List<String> cities() {
+        open();
         return search.cities();
     }
 
     /** What the pages need before anyone signs in. */
     @GetMapping("/config")
     Map<String, Boolean> config() {
-        return Map.of("patientApp", props.features().patientApp());
+        return Map.of("patientApp", props.features().patientApp(), "publicSearch", props.features().publicSearch());
+    }
+
+    /** Find a doctor has its own switch: a hospital may want it with the patient role off, or neither. */
+    private void open() {
+        if (!props.features().publicSearch()) throw ApiException.notFound();
     }
 }

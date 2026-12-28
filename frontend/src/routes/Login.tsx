@@ -10,7 +10,8 @@ import type { TokenResponse } from '../api/client';
 import type { ClinicHit, Me } from '../api/types';
 import { usePatientApp } from '../components/PublicPage';
 import { homeFor, useMe } from '../auth/useMe';
-import { ClockFace, display, tabSx } from '../components/ui';
+import { HospitalScene, Logo } from '../components/art';
+import { tabSx } from '../components/ui';
 import { tokens } from '../theme';
 
 const schema = z.object({
@@ -69,16 +70,14 @@ export function AuthShell({ title, lede, children }: { title: string; lede?: str
   const query = params.size ? `?${params}` : '';
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: { xs: 'column', md: 'row' } }}>
-      <Box component="section" sx={{ flex: { md: '1 1 56%' }, minHeight: { xs: 320, md: 0 }, bgcolor: tokens.pine, color: '#fff', position: 'relative',
-        overflow: 'hidden', p: { xs: 3.5, md: 7 }, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 8, boxSizing: 'border-box' }}>
-        <ClockFace hands sx={{ width: { xs: 380, md: 'min(760px, 88vh)' }, right: { xs: -210, md: 'min(-31vh, -150px)' }, top: { xs: -170, md: '-17vh' } }} />
-        <Box component="span" sx={{ ...display, fontSize: 28, position: 'relative' }}>CareRelay</Box>
-        <Box sx={{ position: 'relative', maxWidth: 420 }}>
-          <Typography variant="h1" sx={{ fontSize: { xs: 38, md: 60 } }}>Your time, kept well</Typography>
-          <Typography sx={{ mt: 2.5, fontSize: 18, color: '#DDEBE2' }}>
-            Clinics book in a minute. If a time opens, the next patient waiting hears first.
-          </Typography>
+      <Box component="section" sx={{ flex: { md: '1 1 56%' }, background: `linear-gradient(#143A2F, #143A2F) bottom / 100% 40px no-repeat ${tokens.pine}`,
+        color: '#fff', overflow: 'hidden', px: { xs: 2.5, md: 7 }, pt: { xs: 4, md: 6 }, display: 'flex', flexDirection: 'column', gap: 5, boxSizing: 'border-box' }}>
+        <Logo size={30} dark />
+        <Box sx={{ maxWidth: 500 }}>
+          <Typography variant="h1" sx={{ fontSize: { xs: 38, md: 56 } }}>Your hospital’s day, in order</Typography>
+          <Typography sx={{ mt: 2.25, fontSize: 18, color: '#DDEBE2' }}>Doctors, appointments and patient records in one place.</Typography>
         </Box>
+        <HospitalScene sx={{ display: 'block', width: 'min(100%, 600px)', m: 'auto auto 0', flex: 'none' }} />
       </Box>
       <Box component="main" sx={{ flex: '1 1 44%', display: 'flex', flexDirection: 'column', justifyContent: 'center', px: { xs: 2.5, sm: 4 }, py: 7 }}>
         <Box sx={{ width: '100%', maxWidth: 400, mx: 'auto' }}>
@@ -89,10 +88,7 @@ export function AuthShell({ title, lede, children }: { title: string; lede?: str
           <Typography variant="h2" sx={{ fontSize: 36, mb: lede ? 1 : 3.5 }}>{title}</Typography>
           {lede && <Typography color="textSecondary" sx={{ mb: 3.5 }}>{lede}</Typography>}
           {children}
-          <Stack direction="row" sx={{ mt: 5, gap: '4px 28px', flexWrap: 'wrap' }}>
-            <Link component={RouterLink} to="/search">Find a doctor</Link>
-            <Link component={RouterLink} to="/register-clinic">Register your clinic</Link>
-          </Stack>
+          <Box sx={{ mt: 4 }}><Link component={RouterLink} to="/register-clinic">Register your clinic or hospital</Link></Box>
         </Box>
       </Box>
     </Box>

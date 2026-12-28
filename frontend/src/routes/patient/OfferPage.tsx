@@ -6,7 +6,8 @@ import { api } from '../../api/client';
 import type { Offer } from '../../api/types';
 import { useAction } from '../../api/useAction';
 import { useMe } from '../../auth/useMe';
-import { Dial, ErrorNote, Loading, display, errorText, onPine, onPineLink, useSecondsLeft } from '../../components/ui';
+import { Logo } from '../../components/art';
+import { Countdown, ErrorNote, Loading, errorText, onPine, onPineLink, useSecondsLeft } from '../../components/ui';
 import { useLiveUpdates } from '../../live/useLiveUpdates';
 import { relativeWhen, shortDay, timeIst, dayAt } from '../../time/ist';
 import { tokens } from '../../theme';
@@ -31,7 +32,7 @@ export function OfferPage() {
     <Box sx={{ minHeight: '100vh', boxSizing: 'border-box', bgcolor: tokens.pine, color: '#fff', display: 'flex', flexDirection: 'column',
       alignItems: 'center', px: { xs: 2.5, sm: 4 }, pt: 2, pb: 9, textAlign: 'center' }}>
       <Stack direction="row" sx={{ width: '100%', maxWidth: 1152, justifyContent: 'space-between', alignItems: 'center' }}>
-        <Box component="span" sx={{ ...display, fontSize: 25 }}>CareRelay</Box>
+        <Logo dark />
         <Button variant="text" component={RouterLink} to={home} sx={onPineLink}>{o?.status === 'PENDING' && left > 0 ? 'Decide later' : 'Close'}</Button>
       </Stack>
       <Box component="main" sx={{ width: '100%', maxWidth: 680, my: 'auto', pt: 5 }}>{children}</Box>
@@ -66,7 +67,7 @@ export function OfferPage() {
 
   return shell(
     <>
-      <Dial dark until={o.expiresAt} total={(Date.parse(o.expiresAt) - Date.parse(o.offeredAt)) / 1000} caption="left to reply" />
+      <Countdown dark until={o.expiresAt} total={(Date.parse(o.expiresAt) - Date.parse(o.offeredAt)) / 1000} caption="left to reply" />
       <Typography variant="h1" sx={{ ...h1, mt: 4 }}>{o.doctorName} can see you {relativeWhen(o.startAt)}</Typography>
       <Typography sx={sub}>
         {o.durationMinutes} minutes, {o.location}.
@@ -81,7 +82,7 @@ export function OfferPage() {
         </Button>
       </Stack>
       <Typography sx={{ mt: 3, color: tokens.onPine }}>
-        {o.currentVisit ? 'If you do nothing, your visit stays as it is.' : 'If you do nothing, it goes to the next person.'}
+        {o.currentVisit ? 'If you do nothing, your visit stays as it is.' : 'If you do nothing, someone else is asked.'}
       </Typography>
     </>,
   );

@@ -88,7 +88,7 @@ class WhatsAppMessages implements DeliveryChannel, PatientMessenger {
 
     /** Only messages that staff did not already pass on in person are worth a phone call. */
     private void tellStaffInstead(Message m, UUID patientId) {
-        if (!List.of("REMINDER_24H", "PROPOSAL_CREATED").contains(m.kind())) return;
+        if (!List.of("VISIT_REMINDER", "PROPOSAL_CREATED").contains(m.kind())) return;
         jdbc.sql("INSERT INTO call_task (clinic_id, kind, patient_id, due_at, note) VALUES (?, 'MESSAGE_FAILED', ?, ?, ?)")
                 .params(m.clinicId(), patientId, Timestamp.from(time.now()),
                         "No WhatsApp messages agreed. Please tell them: " + m.body()).update();
@@ -106,7 +106,11 @@ class WhatsAppMessages implements DeliveryChannel, PatientMessenger {
         return switch (kind) {
             case "BOOKING_CONFIRMED" -> withPlace(MessageTemplate.VISIT_BOOKED, visit(id));
             case "BOOKING_MOVED" -> withPlace(MessageTemplate.VISIT_MOVED, visit(id));
-            case "REMINDER_24H" -> withPlace(MessageTemplate.VISIT_REMINDER, visit(id));
+            case "VISIT_REMINDER" -> withPlace(MessageTemplate.VISIT_REMINDER, visit(id));
+            case "VISIT_COMPLETED" -> {
+                Facts f = visit(id);
+                yield visitDraft(MessageTemplate.VISIT_COMPLETED, List.of(f.clinic(), f.doctor()), f);
+            }
             case "BOOKING_CANCELLED" -> cancelled(visit(id));
             case "CASE_RESOLVED" -> cancelled(visit(jdbc.sql("SELECT source_visit_id FROM disruption_case WHERE id = ?")
                     .param(id).query(UUID.class).single()));

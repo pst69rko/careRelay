@@ -1,6 +1,7 @@
 package com.carerelay.availability;
 
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -85,8 +86,8 @@ public final class SlotGenerator {
         return out;
     }
 
-    /** Compares candidates with existing non-retired future slots of one doctor in the same horizon. */
-    public static Plan diff(List<Candidate> candidates, List<Existing> existing) {
+    /** Compares candidates with the existing non-retired slots of one doctor that have not ended, in the same horizon. */
+    public static Plan diff(List<Candidate> candidates, List<Existing> existing, Instant now) {
         Map<Key, Existing> byKey = new HashMap<>();
         for (Existing e : existing) byKey.put(e.key(), e);
         Set<Key> wanted = new HashSet<>();
@@ -97,8 +98,14 @@ public final class SlotGenerator {
         List<Existing> kept = new ArrayList<>();
         int unchanged = 0;
         for (Existing e : existing) {
-            if (wanted.contains(e.key())) {
+            if (e.start().isBefore(now)) {
                 unchanged++;
+                kept.add(e); // going on now: no new hours can change it, and a long visit still covers later times
+            } else if (wanted.contains(e.key())) {
+                unchanged++;
+            } else if (joined(e, candidates)) {
+                unchanged++;
+                kept.add(e); // its parts must not be generated a second time underneath it
             } else if ("AVAILABLE".equals(e.status())) {
                 retire.add(e);
             } else if ("BLOCKED".equals(e.status())) {
@@ -117,6 +124,14 @@ public final class SlotGenerator {
         conflicts.sort(Comparator.comparing(Existing::start));
         retire.sort(Comparator.comparing(Existing::start));
         return new Plan(insert, retire, conflicts, unchanged);
+    }
+
+    /** A longer visit occupies several published times in a row (ADR 0014); it fits while all of them are published. */
+    private static boolean joined(Existing e, List<Candidate> candidates) {
+        long covered = candidates.stream().filter(c -> c.locationId().equals(e.locationId())
+                        && !c.start().isBefore(e.start()) && !c.end().isAfter(e.end()))
+                .mapToLong(c -> Duration.between(c.start(), c.end()).toMinutes()).sum();
+        return covered == Duration.between(e.start(), e.end()).toMinutes();
     }
 
     static boolean overlaps(Instant aStart, Instant aEnd, Instant bStart, Instant bEnd) {
